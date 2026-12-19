@@ -1,0 +1,6 @@
+{
+  "name": "Museng",
+  "description": "Kantor virtual isometrik 3D interaktif untuk mengelola 10 akun WebView terisolasi lengkap dengan berita RSS terkini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

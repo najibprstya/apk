@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Museng</string>
+    <string name="office_title">Kantor Museng</string>
+    <string name="live_label">live</string>
+    <string name="search_hint">Cari orang, ruangan, atau akun...</string>
+    <string name="today_label">Hari ini</string>
+    <string name="tab_all">Semua</string>
+    <string name="tab_favorites">Favorit</string>
+    <string name="floor_all">All</string>
+    <string name="lobby_button">Lobby</string>
+    <string name="about_title">Tentang Museng</string>
+    <string name="license_button">Kelola Akun</string>
+</resources>
