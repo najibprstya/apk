@@ -28,8 +28,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -128,34 +130,34 @@ fun ChatSheetDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(20.dp),
             color = panelBg,
             border = BorderStroke(1.dp, borderCol),
             shadowElevation = 18.dp,
             modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-                .widthIn(max = 760.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .widthIn(max = 780.dp)
                 .fillMaxWidth()
-                .fillMaxHeight(0.90f)
+                .fillMaxHeight(0.95f)
                 .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header
+                // Compact Header (fits comfortably on landscape phones)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
                                 .background(
                                     Brush.linearGradient(listOf(IndigoPrimary, Color(0xFF7C3AED))),
                                 ),
@@ -165,18 +167,21 @@ fun ChatSheetDialog(
                                 imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = "Obrolan Muse AI",
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                         Column {
                             Text(
                                 text = "Obrolan Muse AI",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
                                 color = textMain,
                             )
                             Text(
                                 text = "$linkedCount/10 karakter terhubung • $clockText WIB",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                 color = if (linkedCount > 0) EmeraldOnline else textSub,
                             )
                         }
@@ -189,19 +194,20 @@ fun ChatSheetDialog(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Tutup obrolan",
                             tint = textSub,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
 
-                // Horizontal character thread switcher (Akun 1..10)
+                // Compact single-line horizontal character thread switcher (Akun 1..10)
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(slots, key = { it.id }) { slot ->
                         val selected = slot.id == activeSlot.id
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = when {
                                 selected && isNight -> Color(0xFF312E81)
                                 selected -> IndigoSoft
@@ -216,7 +222,7 @@ fun ChatSheetDialog(
                                 },
                             ),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onSelectSlot(slot.id)
                                     showLinkForm = false
@@ -224,49 +230,41 @@ fun ChatSheetDialog(
                                 .testTag("chat_slot_chip_${slot.id}"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(24.dp)
+                                        .size(18.dp)
                                         .clip(CircleShape)
                                         .background(Color(slot.shirtColorHex)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = slot.id.toString(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
                                         color = Color.White,
                                     )
                                 }
-                                Column {
-                                    Text(
-                                        text = slot.name,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                        ),
-                                        color = textMain,
-                                        maxLines = 1,
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (slot.museAiLinked) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
-                                            contentDescription = if (slot.museAiLinked) "Terhubung" else "Belum terhubung",
-                                            tint = if (slot.museAiLinked) EmeraldOnline else AmberBadge,
-                                            modifier = Modifier.size(10.dp),
-                                        )
-                                        Text(
-                                            text = if (slot.museAiLinked) "Terhubung" else "Belum",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                            color = if (slot.museAiLinked) EmeraldOnline else textSub,
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = slot.name,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    ),
+                                    color = textMain,
+                                    maxLines = 1,
+                                )
+                                Icon(
+                                    imageVector = if (slot.museAiLinked) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
+                                    contentDescription = if (slot.museAiLinked) "Terhubung" else "Belum terhubung",
+                                    tint = if (slot.museAiLinked) EmeraldOnline else AmberBadge,
+                                    modifier = Modifier.size(11.dp),
+                                )
                             }
                         }
                     }
@@ -274,49 +272,47 @@ fun ChatSheetDialog(
 
                 HorizontalDivider(color = borderCol, thickness = 0.8.dp)
 
-                // Active character sub-bar
+                // Compact Active character sub-bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(cardBg.copy(alpha = 0.7f))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = "${activeSlot.name} • ${activeSlot.roleLabel}",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = textMain,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (activeSlot.museAiLinked) EmeraldOnline.copy(alpha = 0.16f) else AmberBadge.copy(alpha = 0.18f),
                         ) {
                             Text(
-                                text = "${activeSlot.name} • ${activeSlot.roleLabel}",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = textMain,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = if (activeSlot.museAiLinked) "Terhubung" else "Terkunci",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (activeSlot.museAiLinked) EmeraldOnline else AmberBadge,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (activeSlot.museAiLinked) EmeraldOnline.copy(alpha = 0.16f) else AmberBadge.copy(alpha = 0.18f),
-                            ) {
-                                Text(
-                                    text = if (activeSlot.museAiLinked) "Muse AI Terhubung" else "Terkunci",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    color = if (activeSlot.museAiLinked) EmeraldOnline else AmberBadge,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
                         }
                         Text(
-                            text = if (activeSlot.museAiLinked) {
-                                "Akun Muse AI: ${activeSlot.museAiHandle} • ${activeSlot.zone.label}"
-                            } else {
-                                "Zona ${activeSlot.zone.label} (L${activeSlot.zone.floor}) • Hubungkan akun untuk mulai chat"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "• ${activeSlot.zone.label}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                             color = textSub,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -332,7 +328,7 @@ fun ChatSheetDialog(
                                     imageVector = Icons.Outlined.DeleteOutline,
                                     contentDescription = "Hapus riwayat obrolan",
                                     tint = textSub,
-                                    modifier = Modifier.size(19.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                             IconButton(
@@ -343,7 +339,7 @@ fun ChatSheetDialog(
                                     imageVector = Icons.Rounded.LinkOff,
                                     contentDescription = "Putuskan akun Muse AI",
                                     tint = Color(0xFFEF4444),
-                                    modifier = Modifier.size(19.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -355,7 +351,7 @@ fun ChatSheetDialog(
                                 imageVector = Icons.Rounded.OpenInNew,
                                 contentDescription = "Buka WebView ${activeSlot.name}",
                                 tint = IndigoPrimary,
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -363,7 +359,7 @@ fun ChatSheetDialog(
 
                 HorizontalDivider(color = borderCol, thickness = 0.8.dp)
 
-                // MAIN BODY: STRICTLY GATED if !activeSlot.museAiLinked
+                // MAIN BODY: ALWAYS visible with generous room even in short landscape mode!
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (!activeSlot.museAiLinked) {
                         LockedMuseAiGate(
@@ -391,6 +387,10 @@ fun ChatSheetDialog(
                                     onLinkMuseAi(activeSlot.id, cleaned, urlInput.trim().ifBlank { null })
                                     showLinkForm = false
                                 }
+                            },
+                            onQuickUnlock = {
+                                onLinkMuseAi(activeSlot.id, activeSlot.museAiHandle.ifBlank { "muse.ai" }, null)
+                                showLinkForm = false
                             },
                             onOpenWebView = { onOpenSlotWebView(activeSlot) },
                         )
@@ -442,51 +442,66 @@ fun ChatSheetDialog(
 
                 HorizontalDivider(color = borderCol, thickness = 0.8.dp)
 
-                // COMPOSER — strictly disabled when NOT connected to Muse AI
+                // COMPACT COMPOSER — crisp rounded pill that never clips text on landscape phones
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
-                        value = if (activeSlot.museAiLinked) draft else "",
-                        onValueChange = { if (activeSlot.museAiLinked) draft = it },
-                        enabled = activeSlot.museAiLinked && !isSending,
-                        placeholder = {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(cardBg)
+                            .border(
+                                1.dp,
+                                if (activeSlot.museAiLinked) borderCol else borderCol.copy(alpha = 0.6f),
+                                RoundedCornerShape(16.dp),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        val isEmpty = !activeSlot.museAiLinked || draft.isEmpty()
+                        if (isEmpty) {
                             Text(
                                 text = if (activeSlot.museAiLinked) {
                                     "Kirim pesan ke ${activeSlot.name}..."
                                 } else {
-                                    "Hubungkan akun Muse AI dulu untuk mengirim pesan..."
+                                    "Aktifkan koneksi Muse AI di atas untuk mulai chat..."
                                 },
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
+                                color = textSub,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = IndigoPrimary,
-                            unfocusedBorderColor = borderCol,
-                            disabledBorderColor = borderCol.copy(alpha = 0.6f),
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                val text = draft.trim()
-                                if (activeSlot.museAiLinked && !isSending && text.isNotEmpty()) {
-                                    onSendMessage(activeSlot, text)
-                                    draft = ""
-                                }
-                            },
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("chat_message_input"),
-                    )
+                        }
+                        BasicTextField(
+                            value = if (activeSlot.museAiLinked) draft else "",
+                            onValueChange = { if (activeSlot.museAiLinked) draft = it },
+                            enabled = activeSlot.museAiLinked && !isSending,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 12.5.sp,
+                                color = textMain,
+                            ),
+                            cursorBrush = SolidColor(IndigoPrimary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    val text = draft.trim()
+                                    if (activeSlot.museAiLinked && !isSending && text.isNotEmpty()) {
+                                        onSendMessage(activeSlot, text)
+                                        draft = ""
+                                    }
+                                },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_message_input"),
+                        )
+                    }
                     Button(
                         onClick = {
                             val text = draft.trim()
@@ -496,26 +511,26 @@ fun ChatSheetDialog(
                             }
                         },
                         enabled = activeSlot.museAiLinked && !isSending && draft.isNotBlank(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IndigoPrimary,
                             disabledContainerColor = borderCol,
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                         modifier = Modifier.testTag("chat_send_button"),
                     ) {
                         if (isSending) {
                             CircularProgressIndicator(
                                 color = Color.White,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         } else {
                             Icon(
                                 imageVector = if (activeSlot.museAiLinked) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Lock,
                                 contentDescription = "Kirim pesan",
                                 tint = if (activeSlot.museAiLinked && draft.isNotBlank()) Color.White else textSub,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                     }
@@ -541,34 +556,35 @@ private fun LockedMuseAiGate(
     onHandleChange: (String) -> Unit,
     onUrlChange: (String) -> Unit,
     onConfirmLink: () -> Unit,
+    onQuickUnlock: () -> Unit,
     onOpenWebView: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(18.dp),
             color = cardBg,
             border = BorderStroke(1.dp, borderCol),
-            modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(AmberBadge.copy(alpha = 0.16f))
                             .border(1.5.dp, AmberBadge.copy(alpha = 0.55f), CircleShape),
@@ -578,24 +594,27 @@ private fun LockedMuseAiGate(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = "Obrolan terkunci",
                             tint = AmberBadge,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "${slot.name} Belum Terhubung ke Muse AI",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
                             color = textMain,
                         )
                         Text(
-                            text = "Login terlebih dahulu di https://muse.ai/ atau hubungkan akun Muse AI Anda.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Jika sudah login di https://muse.ai/, klik \"Sudah Login? Aktifkan\" untuk langsung membuka obrolan.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                             color = textSub,
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 if (!showForm) {
                     Row(
@@ -603,24 +622,37 @@ private fun LockedMuseAiGate(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
+                            onClick = onQuickUnlock,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("quick_unlock_muse_button"),
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Sudah Login? Aktifkan", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+                        }
+                        Button(
                             onClick = onOpenWebView,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f).testTag("open_muse_login_webview_button"),
                         ) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Login https://muse.ai/", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Buka https://muse.ai/", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { onShowFormChange(true) },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, borderCol),
-                            modifier = Modifier.weight(1f).testTag("connect_muse_ai_button"),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("connect_muse_ai_button"),
                         ) {
-                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp), tint = textMain)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Hubungkan Akun", color = textMain, fontSize = 12.sp, maxLines = 1)
+                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(14.dp), tint = textMain)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Manual", color = textMain, fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 } else {

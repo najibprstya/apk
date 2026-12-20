@@ -290,7 +290,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     awake.any { it.id == bubble.slotId }
             }.toMutableMap()
 
-            val toAddCount = if (initialSeed) awake.size.coerceAtMost(3) else 1
+            val toAddCount = if (initialSeed) awake.size.coerceAtMost(2) else 1
             var headlineIdx = state.activeHeadlineIndex
             var latestSlotId = state.activeBubbleSlotId
 
@@ -311,6 +311,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                             "Waduh rame dong kalau gitu!",
                         )[(chatterTick + pB.id) % 4]
                     }
+                    kept.clear()
                     kept[pA.id] = bubbleA
                     kept[pB.id] = CharacterBubble(
                         slotId = pB.id,
@@ -333,10 +334,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             repeat(toAddCount) {
-                val maxActive = if (awake.size >= 3) 3 else awake.size
-                if (kept.size >= maxActive) {
+                val maxActive = if (awake.size >= 2) 2 else awake.size
+                while (kept.size >= maxActive) {
                     val oldestKey = kept.minByOrNull { it.value.shownAtMs }?.key
-                    if (oldestKey != null) kept.remove(oldestKey)
+                    if (oldestKey != null) kept.remove(oldestKey) else break
                 }
 
                 // Prefer characters who aren't currently speaking so EVERY character gets a turn!

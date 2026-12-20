@@ -598,11 +598,14 @@ fun Office3DCanvas(
 
         val slotMap = state.slots.associateBy { it.id }
         val showAllLabels = userZoom >= 1.12f || state.searchQuery.isNotBlank() || state.favoritesOnly || state.selectedZone != OfficeZone.SEMUA
+        val simCharById = simCharsByFloor.values.flatten().associateBy { it.slotId }
+        val activeBubbleSlotIds = state.activeBubbles.keys
 
         fun renderCharOn(floorCam: IsoCamera, sc: SimCharacter) {
             val slot = slotMap[sc.slotId] ?: return
             val matches = state.matchesFilter(slot)
             val isFocused = state.selectedSlotId == slot.id || (state.searchQuery.isNotBlank() && matches) || (state.favoritesOnly && slot.isFavorite)
+            val suppressLabelForBubble = sc.slotId in activeBubbleSlotIds && !sc.isSleeping
             when {
                 sc.isSleeping -> {
                     drawSleepingCharacter(
@@ -636,7 +639,7 @@ fun Office3DCanvas(
                         headingY = OfficeFloorPlan.swimLaneHeading(sc.billiardSlotIndex, timeSec),
                         isHighlighted = isFocused,
                         label = slot.name,
-                        showLabel = showAllLabels && matches,
+                        showLabel = showAllLabels && matches && !suppressLabelForBubble,
                     )
                 }
                 sc.isBilliard && !sc.isWalking -> {
@@ -654,7 +657,7 @@ fun Office3DCanvas(
                         isHighlighted = isFocused,
                         isDimmed = !matches,
                         label = slot.name,
-                        showLabel = showAllLabels && matches,
+                        showLabel = showAllLabels && matches && !suppressLabelForBubble,
                     )
                 }
                 else -> {
@@ -673,7 +676,7 @@ fun Office3DCanvas(
                         isFavorite = slot.isFavorite,
                         isDimmed = !matches,
                         label = slot.name,
-                        showLabel = showAllLabels && matches,
+                        showLabel = showAllLabels && matches && !suppressLabelForBubble,
                         timeSec = timeSec,
                         isTalking = sc.isTalking,
                         isToiletPose = sc.isToiletPose,
@@ -707,43 +710,61 @@ fun Office3DCanvas(
         // Layer 4.5: Foreground live weather overlay (rain streaks, mist, sunlit motes)
         drawWeatherForeground(phase = phase, weather = weather, timeSec = timeSec)
 
-        // Layer 5: Multi-character live speech & Indonesian viral news gossip bubbles
+        // Layer 5: Live speech bubbles locked strictly to each speaking SimCharacter's exact head crown
         val nowMs = System.currentTimeMillis()
-        val placedBubbles = mutableListOf<Offset>()
+        val placedRects = mutableListOf<android.graphics.RectF>()
         state.activeBubbles.values.sortedBy { it.shownAtMs }.forEach { bubble ->
             val bSlot = slotMap[bubble.slotId] ?: return@forEach
-            val bWalker = walkers[bubble.slotId] ?: return@forEach
-            if (state.isSlotSleeping(bSlot.id)) return@forEach
+            val sc = simCharById[bubble.slotId] ?: return@forEach
+            if (sc.isSleeping || state.isSlotSleeping(bSlot.id)) return@forEach
             val effFloor = effectiveFloorFor(bSlot)
             if (state.selectedFloor != 0 && effFloor != state.selectedFloor) return@forEach
+            val floorCam = if (effFloor == 2) cam2Eff else cam1Eff
+            if (floorCam.alpha < 0.35f) return@forEach
+
             val elapsed = (nowMs - bubble.shownAtMs).coerceAtLeast(0L)
             val progress = (elapsed.toFloat() / bubble.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
             if (progress >= 1f) return@forEach
 
-            val bZ = if (effFloor == 2) OfficeFloorPlan.L2_Z + OfficeFloorPlan.SLAB_H else OfficeFloorPlan.L1_Z + OfficeFloorPlan.SLAB_H
-            val proj = cam1.project(bWalker.x, bWalker.y, bZ + 1.32f)
-            var nudgeY = 0f
-            val overlapX = 165.dp.toPx()
-            val overlapY = 56.dp.toPx()
-            val stepY = 58.dp.toPx()
-            for (prev in placedBubbles) {
-                if (abs(proj.x - prev.x) < overlapX && abs((proj.y - nudgeY) - prev.y) < overlapY) {
-                    nudgeY += stepY
+            val headAnchor = when {
+                sc.isSwimming -> {
+                    val dir = if (OfficeFloorPlan.swimLaneHeading(sc.billiardSlotIndex, timeSec) >= 0f) 1f else -1f
+                    floorCam.project(sc.x, sc.y + dir * 0.34f, sc.z + 0.13f + 0.12f)
+                }
+                sc.isBilliard && !sc.isWalking -> {
+                    val isShooter = (sc.billiardSlotIndex % 2 == 0)
+                    val lean = if (isShooter) 0.14f else 0f
+                    val headZ = sc.z + if (isShooter) 0.84f else 0.93f
+                    floorCam.project(sc.x + lean * 1.25f, sc.y, headZ + 0.12f)
+                }
+                sc.isToiletPose -> {
+                    val sitHeadZ = sc.z + 0.93f - 0.17f * 0.78f
+                    floorCam.project(sc.x, sc.y, sitHeadZ + 0.12f)
+                }
+                else -> {
+                    val talkWave = if (sc.isTalking) sin((timeSec * 7.8f + sc.slotId * 1.3f).toDouble()).toFloat() else 0f
+                    val bob = when {
+                        sc.isWalking -> abs(sin(sc.walkPhase.toDouble()).toFloat()) * 0.026f
+                        sc.isTalking -> abs(talkWave) * 0.012f
+                        else -> sin(sc.walkPhase * 0.5).toFloat() * 0.008f
+                    }
+                    floorCam.project(sc.x, sc.y, sc.z + 0.93f + bob + 0.12f)
                 }
             }
-            val drawnTop = drawIsoSpeechBubble(
-                cam = cam1,
-                x = bWalker.x,
-                y = bWalker.y,
-                z = bZ,
+
+            val drawnRect = drawIsoSpeechBubble(
+                headAnchor = headAnchor,
+                isNight = floorCam.isNight,
+                alpha = floorCam.alpha,
+                unit = floorCam.unit,
                 headline = bubble.text,
                 source = bubble.tag,
                 kind = bubble.kind,
                 speakerName = bSlot.name,
                 lifeProgress = progress,
-                yOffsetPx = nudgeY,
+                placedRects = placedRects,
             )
-            placedBubbles += Offset(proj.x, drawnTop)
+            if (drawnRect != null) placedRects += drawnRect
         }
     }
 }

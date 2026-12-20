@@ -1094,44 +1094,50 @@ fun DrawScope.drawIsoCharacter(
 }
 
 fun DrawScope.drawIsoSpeechBubble(
-    cam: IsoCamera,
-    x: Float,
-    y: Float,
-    z: Float,
+    headAnchor: Offset,
+    isNight: Boolean,
+    alpha: Float,
+    unit: Float,
     headline: String,
     source: String,
     kind: com.example.data.BubbleKind = com.example.data.BubbleKind.GOSSIP,
     speakerName: String? = null,
     lifeProgress: Float = 0.5f,
-    yOffsetPx: Float = 0f,
-): Float {
+    placedRects: List<android.graphics.RectF> = emptyList(),
+): android.graphics.RectF? {
     // Smooth pop-in (0..0.10) & gentle fade-out (0.86..1.0)
     val fadeIn = (lifeProgress / 0.10f).coerceIn(0f, 1f)
     val fadeOut = ((1f - lifeProgress) / 0.14f).coerceIn(0f, 1f)
-    val visAlpha = (minOf(fadeIn, fadeOut) * cam.alpha).coerceIn(0f, 1f)
-    if (visAlpha < 0.04f) return 0f
+    val visAlpha = (minOf(fadeIn, fadeOut) * alpha).coerceIn(0f, 1f)
+    if (visAlpha < 0.04f) return null
 
-    val floatRise = (1f - fadeIn) * 8f + lifeProgress * 6f
-    val anchorRaw = cam.project(x, y, z + 1.32f)
-    val anchor = Offset(anchorRaw.x, anchorRaw.y - floatRise - yOffsetPx)
+    // Never pin orphan bubbles for characters that are scrolled off-screen
+    val offMarginX = 24.dp.toPx()
+    val offMarginY = 16.dp.toPx()
+    if (headAnchor.x < -offMarginX || headAnchor.x > size.width + offMarginX ||
+        headAnchor.y < -offMarginY || headAnchor.y > size.height + offMarginY
+    ) {
+        return null
+    }
 
-    val maxChars = if (kind == com.example.data.BubbleKind.GOSSIP) 68 else 44
+    val popRise = (1f - fadeIn) * 4.dp.toPx()
+    val maxChars = if (kind == com.example.data.BubbleKind.GOSSIP) 60 else 42
     val trimmed = if (headline.length > maxChars) headline.take(maxChars - 1).trimEnd() + "…" else headline
 
-    var outTop = anchor.y
+    var outRect: android.graphics.RectF? = null
     drawIntoCanvas { canvas ->
-        val txtSize = maxOf(10.5.sp.toPx(), cam.unit * 0.32f).coerceIn(10.5.sp.toPx(), 13.5.sp.toPx())
-        val tagTxtSize = (txtSize * 0.80f).coerceIn(8.5.sp.toPx(), 10.5.sp.toPx())
+        val txtSize = maxOf(10.sp.toPx(), unit * 0.29f).coerceIn(10.sp.toPx(), 12.5.sp.toPx())
+        val tagTxtSize = (txtSize * 0.78f).coerceIn(8.sp.toPx(), 9.5.sp.toPx())
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = txtSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             color = when {
-                cam.isNight -> 0xFFF8FAFC.toInt()
+                isNight -> 0xFFF8FAFC.toInt()
                 kind == com.example.data.BubbleKind.REPLY -> 0xFF881337.toInt()
                 kind == com.example.data.BubbleKind.OFFICE -> 0xFF0C4A6E.toInt()
                 else -> 0xFF0F172A.toInt()
             }
-            alpha = (visAlpha * 255).toInt()
+            this.alpha = (visAlpha * 255).toInt()
         }
         val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = tagTxtSize
@@ -1141,17 +1147,17 @@ fun DrawScope.drawIsoSpeechBubble(
                 com.example.data.BubbleKind.REPLY -> 0xFFE11D48.toInt()
                 com.example.data.BubbleKind.OFFICE -> 0xFF0284C7.toInt()
             }
-            alpha = (visAlpha * 255).toInt()
+            this.alpha = (visAlpha * 255).toInt()
         }
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = tagTxtSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            color = if (cam.isNight) 0xFFCBD5E1.toInt() else 0xFF64748B.toInt()
-            alpha = (visAlpha * 230).toInt()
+            color = if (isNight) 0xFFCBD5E1.toInt() else 0xFF64748B.toInt()
+            this.alpha = (visAlpha * 235).toInt()
         }
 
         // Clean 2-line word wrap in density-scaled width
-        val maxTextW = if (kind == com.example.data.BubbleKind.GOSSIP) 190.dp.toPx() else 156.dp.toPx()
+        val maxTextW = if (kind == com.example.data.BubbleKind.GOSSIP) 168.dp.toPx() else 142.dp.toPx()
         val words = trimmed.split(" ")
         val lines = mutableListOf<String>()
         var current = ""
@@ -1171,43 +1177,75 @@ fun DrawScope.drawIsoSpeechBubble(
         }
         if (current.isNotEmpty()) lines += current
 
-        val padH = 9.dp.toPx()
-        val padV = 5.dp.toPx()
+        val padH = 8.dp.toPx()
+        val padV = 4.5.dp.toPx()
         val tagText = source.uppercase()
-        val tagW = tagPaint.measureText(tagText) + 10.dp.toPx()
+        val tagW = tagPaint.measureText(tagText) + 9.dp.toPx()
         val nameW = if (!speakerName.isNullOrBlank()) namePaint.measureText(speakerName) + 6.dp.toPx() else 0f
         val headerW = tagW + nameW
-        val maxLineW = lines.maxOfOrNull { bodyPaint.measureText(it) } ?: 48.dp.toPx()
+        val maxLineW = lines.maxOfOrNull { bodyPaint.measureText(it) } ?: 44.dp.toPx()
         val contentW = maxOf(headerW, maxLineW)
-        val boxW = (contentW + padH * 2f).coerceIn(102.dp.toPx(), 214.dp.toPx())
-        val lineH = txtSize + 3.5.dp.toPx()
-        val headerH = tagTxtSize + 6.dp.toPx()
+        val boxW = (contentW + padH * 2f).coerceIn(92.dp.toPx(), 188.dp.toPx())
+        val lineH = txtSize + 3.dp.toPx()
+        val headerH = tagTxtSize + 5.dp.toPx()
         val boxH = headerH + lines.size * lineH + padV * 2f
-        val cornerR = 11.dp.toPx()
+        val cornerR = 10.dp.toPx()
 
         val marginX = 8.dp.toPx()
-        val minTop = 52.dp.toPx()
-        val clampedLeft = (anchor.x - boxW * 0.5f).coerceIn(marginX, (size.width - boxW - marginX).coerceAtLeast(marginX))
-        val top = (anchor.y - boxH - 7.dp.toPx()).coerceAtLeast(minTop)
-        outTop = top
+        val minTop = 44.dp.toPx()
+        val maxBottom = (size.height - 60.dp.toPx()).coerceAtLeast(minTop + boxH)
+        val tailGap = 10.dp.toPx()
+        val maxLeft = (size.width - boxW - marginX).coerceAtLeast(marginX)
+
+        // Default position: centered directly above the speaker's exact head
+        val defaultLeft = (headAnchor.x - boxW * 0.5f).coerceIn(marginX, maxLeft)
+        val placeAboveTop = headAnchor.y - tailGap - boxH - popRise
+        val defaultTop = placeAboveTop.coerceIn(minTop, (maxBottom - boxH).coerceAtLeast(minTop))
+
+        // Try compact nearby placements so bubbles stay physically anchored to their speaker
+        val padSep = 4.dp.toPx()
+        val candidates = listOf(
+            Offset(defaultLeft, defaultTop),
+            Offset((headAnchor.x - boxW * 0.90f).coerceIn(marginX, maxLeft), defaultTop),
+            Offset((headAnchor.x - boxW * 0.10f).coerceIn(marginX, maxLeft), defaultTop),
+            Offset(defaultLeft, (headAnchor.y + 18.dp.toPx()).coerceIn(minTop, (maxBottom - boxH).coerceAtLeast(minTop))),
+            Offset(defaultLeft, (defaultTop - boxH * 0.55f).coerceAtLeast(minTop)),
+        )
+        fun overlaps(r: android.graphics.RectF): Boolean {
+            val exp = android.graphics.RectF(r.left - padSep, r.top - padSep, r.right + padSep, r.bottom + padSep)
+            return placedRects.any { android.graphics.RectF.intersects(exp, it) }
+        }
+        val chosen = candidates.firstOrNull { pos ->
+            !overlaps(android.graphics.RectF(pos.x, pos.y, pos.x + boxW, pos.y + boxH))
+        } ?: candidates.first()
+
+        val clampedLeft = chosen.x
+        val top = chosen.y
+        val rect = android.graphics.RectF(clampedLeft, top, clampedLeft + boxW, top + boxH)
+        outRect = rect
 
         val bgColorInt = when {
-            cam.isNight && kind == com.example.data.BubbleKind.REPLY -> 0xF03B1826.toInt()
-            cam.isNight && kind == com.example.data.BubbleKind.OFFICE -> 0xF0102A3A.toInt()
-            cam.isNight -> 0xF01E293B.toInt()
+            isNight && kind == com.example.data.BubbleKind.REPLY -> 0xF03B1826.toInt()
+            isNight && kind == com.example.data.BubbleKind.OFFICE -> 0xF0102A3A.toInt()
+            isNight -> 0xF01E293B.toInt()
             kind == com.example.data.BubbleKind.REPLY -> 0xFAFFF1F2.toInt()
             kind == com.example.data.BubbleKind.OFFICE -> 0xFAF0F9FF.toInt()
             else -> 0xFAFFFFFF.toInt()
         }
         val borderColorInt = when (kind) {
-            com.example.data.BubbleKind.GOSSIP -> if (cam.isNight) 0xFF818CF8.toInt() else 0xFFC7D2FE.toInt()
-            com.example.data.BubbleKind.REPLY -> if (cam.isNight) 0xFFFB7185.toInt() else 0xFFFECDD3.toInt()
-            com.example.data.BubbleKind.OFFICE -> if (cam.isNight) 0xFF38BDF8.toInt() else 0xFFBAE6FD.toInt()
+            com.example.data.BubbleKind.GOSSIP -> if (isNight) 0xFF818CF8.toInt() else 0xFFC7D2FE.toInt()
+            com.example.data.BubbleKind.REPLY -> if (isNight) 0xFFFB7185.toInt() else 0xFFFECDD3.toInt()
+            com.example.data.BubbleKind.OFFICE -> if (isNight) 0xFF38BDF8.toInt() else 0xFFBAE6FD.toInt()
         }
         val tagBgColorInt = when (kind) {
-            com.example.data.BubbleKind.GOSSIP -> if (cam.isNight) 0xFF312E81.toInt() else 0xFFEEF2FF.toInt()
-            com.example.data.BubbleKind.REPLY -> if (cam.isNight) 0xFF881337.toInt() else 0xFFFFE4E6.toInt()
-            com.example.data.BubbleKind.OFFICE -> if (cam.isNight) 0xFF0C4A6E.toInt() else 0xFFE0F2FE.toInt()
+            com.example.data.BubbleKind.GOSSIP -> if (isNight) 0xFF312E81.toInt() else 0xFFEEF2FF.toInt()
+            com.example.data.BubbleKind.REPLY -> if (isNight) 0xFF881337.toInt() else 0xFFFFE4E6.toInt()
+            com.example.data.BubbleKind.OFFICE -> if (isNight) 0xFF0C4A6E.toInt() else 0xFFE0F2FE.toInt()
+        }
+        val accentDotColor = when (kind) {
+            com.example.data.BubbleKind.GOSSIP -> 0xFF6366F1.toInt()
+            com.example.data.BubbleKind.REPLY -> 0xFFE11D48.toInt()
+            com.example.data.BubbleKind.OFFICE -> 0xFF0284C7.toInt()
         }
 
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1215,17 +1253,38 @@ fun DrawScope.drawIsoSpeechBubble(
         }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = bgColorInt
-            alpha = ((bgColorInt ushr 24) * visAlpha).toInt().coerceIn(0, 255)
+            this.alpha = ((bgColorInt ushr 24) * visAlpha).toInt().coerceIn(0, 255)
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.2.dp.toPx()
             color = borderColorInt
-            alpha = (visAlpha * 235).toInt()
+            this.alpha = (visAlpha * 235).toInt()
+        }
+
+        // Angled pointer tail aiming directly at the exact speaker head coordinate
+        val isBelowHead = top > headAnchor.y - 4.dp.toPx()
+        val tailBaseX = headAnchor.x.coerceIn(clampedLeft + 14.dp.toPx(), clampedLeft + boxW - 14.dp.toPx())
+        val tailBaseY = if (isBelowHead) top + 1f else top + boxH - 1f
+        val tailHalfW = 5.dp.toPx()
+        val rawTipX = headAnchor.x
+        val rawTipY = if (isBelowHead) headAnchor.y + 4.dp.toPx() else headAnchor.y - 2.dp.toPx()
+        val dx = rawTipX - tailBaseX
+        val dy = rawTipY - tailBaseY
+        val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+        val maxTailLen = 42.dp.toPx()
+        val tipX: Float
+        val tipY: Float
+        if (dist > maxTailLen) {
+            val scale = maxTailLen / dist
+            tipX = tailBaseX + dx * scale
+            tipY = tailBaseY + dy * scale
+        } else {
+            tipX = rawTipX
+            tipY = rawTipY
         }
 
         val shadowOffY = 2.dp.toPx()
-        val rect = android.graphics.RectF(clampedLeft, top, clampedLeft + boxW, top + boxH)
         canvas.nativeCanvas.drawRoundRect(
             android.graphics.RectF(clampedLeft, top + shadowOffY, clampedLeft + boxW, top + boxH + shadowOffY),
             cornerR, cornerR, shadowPaint,
@@ -1233,17 +1292,31 @@ fun DrawScope.drawIsoSpeechBubble(
         canvas.nativeCanvas.drawRoundRect(rect, cornerR, cornerR, bgPaint)
         canvas.nativeCanvas.drawRoundRect(rect, cornerR, cornerR, borderPaint)
 
-        // Small speech tail pointing cleanly toward speaker
-        val tailHalfW = 4.5.dp.toPx()
-        val tailDrop = 6.dp.toPx()
-        val tailX = anchor.x.coerceIn(clampedLeft + 12.dp.toPx(), clampedLeft + boxW - 12.dp.toPx())
-        val tail = android.graphics.Path().apply {
-            moveTo(tailX - tailHalfW, top + boxH - 1f)
-            lineTo(tailX + tailHalfW, top + boxH - 1f)
-            lineTo(tailX, top + boxH + tailDrop)
+        val tailPath = android.graphics.Path().apply {
+            moveTo(tailBaseX - tailHalfW, tailBaseY)
+            lineTo(tipX, tipY)
+            lineTo(tailBaseX + tailHalfW, tailBaseY)
             close()
         }
-        canvas.nativeCanvas.drawPath(tail, bgPaint)
+        canvas.nativeCanvas.drawPath(tailPath, bgPaint)
+        val tailOutline = android.graphics.Path().apply {
+            moveTo(tailBaseX - tailHalfW, tailBaseY)
+            lineTo(tipX, tipY)
+            lineTo(tailBaseX + tailHalfW, tailBaseY)
+        }
+        canvas.nativeCanvas.drawPath(tailOutline, borderPaint)
+
+        // Subtle speaker pin dot on the exact head anchor for instant visual clarity
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            this.alpha = (visAlpha * 230).toInt()
+        }
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentDotColor
+            this.alpha = (visAlpha * 255).toInt()
+        }
+        canvas.nativeCanvas.drawCircle(tipX, tipY, 3.2.dp.toPx(), haloPaint)
+        canvas.nativeCanvas.drawCircle(tipX, tipY, 2.0.dp.toPx(), dotPaint)
 
         // Header tag pill + optional speaker name
         val tagRect = android.graphics.RectF(
@@ -1254,10 +1327,10 @@ fun DrawScope.drawIsoSpeechBubble(
         )
         val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = tagBgColorInt
-            alpha = (visAlpha * 255).toInt()
+            this.alpha = (visAlpha * 255).toInt()
         }
         canvas.nativeCanvas.drawRoundRect(tagRect, 5.dp.toPx(), 5.dp.toPx(), tagBg)
-        canvas.nativeCanvas.drawText(tagText, tagRect.left + 5.dp.toPx(), top + padV + (headerH - 2.dp.toPx()) * 0.74f, tagPaint)
+        canvas.nativeCanvas.drawText(tagText, tagRect.left + 4.5.dp.toPx(), top + padV + (headerH - 2.dp.toPx()) * 0.74f, tagPaint)
         if (!speakerName.isNullOrBlank()) {
             canvas.nativeCanvas.drawText(speakerName, tagRect.right + 4.dp.toPx(), top + padV + (headerH - 2.dp.toPx()) * 0.74f, namePaint)
         }
@@ -1268,5 +1341,6 @@ fun DrawScope.drawIsoSpeechBubble(
             canvas.nativeCanvas.drawText(lineText, clampedLeft + padH, ly, bodyPaint)
         }
     }
-    return outTop
+    return outRect
 }
+

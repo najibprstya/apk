@@ -3,10 +3,31 @@ package com.example.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import java.io.File
 
 object SlotPrefsRepository {
     private const val PREF_NAME = "museng_slots_v2"
     const val TOTAL_SLOTS = 10
+
+    private fun markerFile(context: Context, slotId: Int): File =
+        File(context.filesDir, "muse_linked_slot_$slotId.txt")
+
+    fun writeCrossProcessMuseLink(context: Context, slotId: Int, handle: String) {
+        runCatching {
+            markerFile(context, slotId).writeText(handle.trim().ifBlank { "muse.ai" })
+        }
+    }
+
+    fun clearCrossProcessMuseLink(context: Context, slotId: Int) {
+        runCatching {
+            val f = markerFile(context, slotId)
+            if (f.exists()) f.delete()
+        }
+    }
+
+    fun isCrossProcessLinked(context: Context, slotId: Int): Boolean =
+        runCatching { markerFile(context, slotId).exists() }.getOrDefault(false) ||
+            prefs(context).getBoolean("muse_linked_$slotId", false)
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -28,6 +49,30 @@ object SlotPrefsRepository {
         val sp = prefs(context)
         return (1..TOTAL_SLOTS).map { id ->
             val def = defaultSlot(id)
+            val marker = markerFile(context, id)
+            val markerLinked = runCatching { marker.exists() }.getOrDefault(false)
+            val markerHandle = if (markerLinked) {
+                runCatching { marker.readText().trim() }.getOrDefault("")
+            } else {
+                ""
+            }
+            val prefLinked = sp.getBoolean("muse_linked_$id", false)
+            val effectiveLinked = prefLinked || markerLinked
+            val savedHandle = sp.getString("muse_handle_$id", "").orEmpty()
+            val effectiveHandle = when {
+                savedHandle.isNotBlank() -> savedHandle
+                markerHandle.isNotBlank() -> markerHandle
+                effectiveLinked -> "muse.ai"
+                else -> ""
+            }
+            if (markerLinked && !prefLinked) {
+                sp.edit {
+                    putBoolean("muse_linked_$id", true)
+                    if (savedHandle.isBlank()) {
+                        putString("muse_handle_$id", effectiveHandle)
+                    }
+                }
+            }
             AccountSlot(
                 id = id,
                 name = sp.getString("name_$id", def.name)?.takeIf { it.isNotBlank() } ?: def.name,
@@ -38,8 +83,8 @@ object SlotPrefsRepository {
                 hairColorHex = def.hairColorHex,
                 skinToneHex = def.skinToneHex,
                 roleLabel = sp.getString("role_$id", def.roleLabel)?.takeIf { it.isNotBlank() } ?: def.roleLabel,
-                museAiLinked = sp.getBoolean("muse_linked_$id", false),
-                museAiHandle = sp.getString("muse_handle_$id", "").orEmpty(),
+                museAiLinked = effectiveLinked,
+                museAiHandle = effectiveHandle,
             )
         }
     }
@@ -77,12 +122,18 @@ object SlotPrefsRepository {
         optionalUrl: String? = null,
     ) {
         val safeUrl = optionalUrl?.takeIf { it.isNotBlank() }?.let { sanitizeUrl(it) }
+        val cleanHandle = if (linked) handle.trim().ifBlank { "muse.ai" } else ""
         prefs(context).edit {
             putBoolean("muse_linked_$slotId", linked)
-            putString("muse_handle_$slotId", if (linked) handle.trim() else "")
+            putString("muse_handle_$slotId", cleanHandle)
             if (safeUrl != null) {
                 putString("url_$slotId", safeUrl)
             }
+        }
+        if (linked) {
+            writeCrossProcessMuseLink(context, slotId, cleanHandle)
+        } else {
+            clearCrossProcessMuseLink(context, slotId)
         }
     }
 
@@ -92,6 +143,7 @@ object SlotPrefsRepository {
 
     fun resetAll(context: Context) {
         prefs(context).edit { clear() }
+        (1..TOTAL_SLOTS).forEach { clearCrossProcessMuseLink(context, it) }
     }
 
     fun sanitizeUrl(input: String): String? {

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +25,19 @@ import com.example.ui.theme.MusengTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: OfficeViewModel by viewModels()
+
+    private val slotActivityLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            if (data != null) {
+                val slotId = data.getIntExtra(BaseSlotActivity.EXTRA_SLOT_ID, -1)
+                val linked = data.getBooleanExtra(BaseSlotActivity.EXTRA_MUSE_LINKED, false)
+                if (slotId > 0 && linked) {
+                    viewModel.linkMuseAi(slotId, "muse.ai", null)
+                }
+            }
+            viewModel.reloadSlots()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -164,15 +178,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchSlot(slot: AccountSlot) {
-        val targetUrl = if (!slot.museAiLinked && slot.url.trimEnd('/').equals("https://muse.ai", ignoreCase = true)) {
-            BaseSlotActivity.MUSE_LOGIN_URL
-        } else {
-            slot.url
-        }
+        val targetUrl = BaseSlotActivity.normalizeMuseUrl(slot.url)
         val intent = Intent(this, slotActivityClass(slot.id)).apply {
             putExtra(BaseSlotActivity.EXTRA_SLOT_URL, targetUrl)
             putExtra(BaseSlotActivity.EXTRA_SLOT_NAME, slot.name)
         }
-        startActivity(intent)
+        slotActivityLauncher.launch(intent)
     }
 }
