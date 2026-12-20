@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -19,10 +20,15 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import com.example.data.AccountSlot
 import com.example.data.CharacterActivity
 import com.example.data.OfficeZone
@@ -99,10 +105,10 @@ fun Office3DCanvas(
         label = "f2Alpha",
     )
 
-    val pivotX = 10.8f
-    val pivotY = 12.8f
+    val pivotX = 11.4f
+    val pivotY = 9.4f
 
-    fun baseUnitFor(size: IntSize): Float = min(size.width / 24.5f, size.height / 17.5f)
+    fun baseUnitFor(size: IntSize): Float = min(size.width / 43.0f, size.height / 24.8f)
 
     fun clampPanToWorld(pan: Offset, zoom: Float, size: IntSize, yaw: Float): Offset {
         if (size.width == 0 || size.height == 0) return Offset.Zero
@@ -220,22 +226,43 @@ fun Office3DCanvas(
         return OfficeFloorPlan.chatPairSpotFor(idx / 2, (idx % 2) == 1)
     }
 
-    fun effectiveFloorFor(slot: AccountSlot): Int {
-        if (latestState.isSlotSleeping(slot.id)) return 2 // Ruang Istirahat is strictly on L2!
-        return when (latestState.characterActivities[slot.id]) {
-            CharacterActivity.BILLIARD, CharacterActivity.NAPPING -> 2 // Chill & Restroom on L2
-            CharacterActivity.COFFEE, CharacterActivity.SWIMMING, CharacterActivity.TOILET -> 1 // L1
-            CharacterActivity.CHATTING -> chatSpotForSlot(slot).floor
-            else -> slot.zone.floor
+    fun effectiveFloorFor(slot: AccountSlot): Int = 1
+
+    // Pause the 3D render loop completely while the translucent Muse AI chat overlay is on top!
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleActive by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isLifecycleActive = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isLifecycleActive = false
+                else -> Unit
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Continuous smooth animation loop (walks, activities, billiard balls, pool swimmers, elevator, camera lerp)
-    LaunchedEffect(Unit) {
+    // Continuous smooth animation loop (automatically sleeps on ON_PAUSE for zero chat lag!)
+    // Strictly paced to targetFps (30 FPS hemat baterai / 60 FPS mulus) so skipped frames never redraw Canvas.
+    LaunchedEffect(isLifecycleActive, state.targetFps) {
+        if (!isLifecycleActive) {
+            delay(200L)
+            return@LaunchedEffect
+        }
+        val targetFps = if (state.targetFps >= 60) 60 else 30
+        val minFrameIntervalNs = if (targetFps <= 30) 32_500_000L else 15_500_000L
         var lastNs = 0L
-        while (true) {
+        while (isLifecycleActive) {
             withFrameNanos { ns ->
-                val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                if (lastNs != 0L && (ns - lastNs) < minFrameIntervalNs) {
+                    return@withFrameNanos
+                }
+                val dt = if (lastNs == 0L) {
+                    1f / targetFps.toFloat()
+                } else {
+                    ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.06f)
+                }
                 lastNs = ns
                 timeSec += dt
 
@@ -531,19 +558,18 @@ fun Office3DCanvas(
     val phase = state.effectivePhase
     val weather = state.weatherMode
     val bgFallback = when (phase) {
-        ResolvedPhase.PAGI -> StudioBgMorning
-        ResolvedPhase.SIANG -> StudioBgDay
-        ResolvedPhase.SORE -> StudioBgAfternoon
+        ResolvedPhase.PAGI -> Color(0xFFEDEBE6)
+        ResolvedPhase.SIANG -> Color(0xFFECEEF1)
+        ResolvedPhase.SORE -> Color(0xFFEAE2D8)
         ResolvedPhase.MALAM -> StudioBgNight
     }
 
     fun computeCamera(size: IntSize, alpha: Float = 1f, stormFlash: Float = 0f): IsoCamera {
         val baseUnit = baseUnitFor(size)
         val unit = baseUnit * userZoom
-        // Dead-center the massive elongated campus pivot so rotating 360° never drifts off-screen!
-        val sidebarOffset = if (size.width > 900) size.width * 0.048f else 0f
-        val originX = size.width * 0.50f + sidebarOffset - (pivotX - pivotY) * 0.866f * unit + userPan.x
-        val originY = size.height * 0.54f - (pivotX + pivotY) * 0.46f * unit + 1.15f * 0.94f * unit + userPan.y
+        // Dead-center the single-floor architectural cutaway (no permanent sidebar offset!)
+        val originX = size.width * 0.50f - (pivotX - pivotY) * 0.866f * unit + userPan.x
+        val originY = size.height * 0.52f - (pivotX + pivotY) * 0.46f * unit + 0.55f * 0.94f * unit + userPan.y
 
         val hf = state.effectiveHourFloat
         val sunProgress = ((hf - 5.5f) / 13.0f).coerceIn(0f, 1f)
@@ -610,6 +636,7 @@ fun Office3DCanvas(
     Canvas(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer { }
             .background(bgFallback)
             .onSizeChanged { viewport = it }
             .pointerInput(Unit) {
@@ -784,20 +811,10 @@ fun Office3DCanvas(
             }
         }
 
-        // Layer 0: Clean perimeter plinth, rear park trees & white-curbed lawns
-        val viewingFromBack = cos(yawRad.toDouble()) < 0.0
+        // Layer 0: Clean architectural tiled concrete plaza, reflection pool & slate planter trough
         drawParkBackgroundGrounds(cam1, timeSec, weather)
-
-        // Yaw-aware 2-floor depth sort so orbiting 180° behind the campus stays 100% solid!
-        if (viewingFromBack) {
-            drawParkForeground(cam1, timeSec, weather)
-            drawFloor1(cam1Eff, state.selectedZone, timeSec, weather, simCharsByFloor[1].orEmpty()) { renderCharOn(cam1Eff, it) }
-            drawFloor2(cam2Eff, state.selectedZone, timeSec, simCharsByFloor[2].orEmpty()) { renderCharOn(cam2Eff, it) }
-        } else {
-            drawFloor2(cam2Eff, state.selectedZone, timeSec, simCharsByFloor[2].orEmpty()) { renderCharOn(cam2Eff, it) }
-            drawFloor1(cam1Eff, state.selectedZone, timeSec, weather, simCharsByFloor[1].orEmpty()) { renderCharOn(cam1Eff, it) }
-            drawParkForeground(cam1, timeSec, weather)
-        }
+        drawFloor1(cam1, state.selectedZone, timeSec, weather, simCharsByFloor[1].orEmpty()) { renderCharOn(cam1, it) }
+        drawParkForeground(cam1, timeSec, weather)
 
         // Layer 4.5: Foreground live weather overlay (rain streaks, mist, sunlit motes)
         drawWeatherForeground(phase = phase, weather = weather, timeSec = timeSec)

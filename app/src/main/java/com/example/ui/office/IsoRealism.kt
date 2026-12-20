@@ -1238,6 +1238,7 @@ fun DrawScope.drawRealisticCharacter(
     }
     drawLine(shirtShade, backShoulder, backElbow, strokeWidth = armStroke, cap = StrokeCap.Round)
     drawLine(shirtShade, backElbow, backHand, strokeWidth = armStroke * 0.88f, cap = StrokeCap.Round)
+    drawLine(shirt, backShoulder, backElbow, strokeWidth = armStroke * 0.40f, cap = StrokeCap.Round)
     drawCircle(skinShade, radius = armStroke * 0.48f, center = backHand)
 
     // True 3D articulated legs with natural knee bend during lift phase & directional shoe orientation
@@ -1263,7 +1264,9 @@ fun DrawScope.drawRealisticCharacter(
         (if (isToiletPose) y + fwdY * 0.16f else y + fwdY * strideB) - sideY * 0.052f + fwdY * 0.075f,
         z + 0.022f + (if (isToiletPose) 0f else liftB * 0.55f),
     )
+    val pantsBackHi = pantsBack.mixWith(Color.White, 0.10f)
     drawLine(pantsBack, backHip, backKnee, strokeWidth = legStroke, cap = StrokeCap.Round)
+    drawLine(pantsBackHi, backHip, backKnee, strokeWidth = legStroke * 0.40f, cap = StrokeCap.Round)
     drawLine(pantsBack, backKnee, backFoot, strokeWidth = legStroke * 0.88f, cap = StrokeCap.Round)
     drawLine(shoeColor, backFoot, backToe, strokeWidth = legStroke * 0.72f, cap = StrokeCap.Round)
 
@@ -1284,11 +1287,14 @@ fun DrawScope.drawRealisticCharacter(
         (if (isToiletPose) y + fwdY * 0.16f else y + fwdY * strideA) + sideY * 0.052f + fwdY * 0.075f,
         z + 0.022f + (if (isToiletPose) 0f else liftA * 0.55f),
     )
+    val pantsFrontHi = pantsFront.mixWith(Color.White, 0.16f)
     drawLine(pantsFront, frontHip, frontKnee, strokeWidth = legStroke, cap = StrokeCap.Round)
+    drawLine(pantsFrontHi, frontHip, frontKnee, strokeWidth = legStroke * 0.42f, cap = StrokeCap.Round)
     drawLine(pantsFront, frontKnee, frontFoot, strokeWidth = legStroke * 0.88f, cap = StrokeCap.Round)
+    drawLine(pantsFrontHi, frontKnee, frontFoot, strokeWidth = legStroke * 0.36f, cap = StrokeCap.Round)
     drawLine(shoeColor, frontFoot, frontToe, strokeWidth = legStroke * 0.74f, cap = StrokeCap.Round)
 
-    // Tailored torso silhouette (slightly wider at shoulders, tapered at waist)
+    // Tailored 3D sculpted torso silhouette with rim + cylindrical GI gradient
     val torsoPath = Path().apply {
         moveTo(shoulder.x - shoulderHalfW, shoulder.y + 1f)
         lineTo(shoulder.x + shoulderHalfW, shoulder.y + 1f)
@@ -1301,7 +1307,7 @@ fun DrawScope.drawRealisticCharacter(
     drawPath(
         path = torsoPath,
         brush = Brush.horizontalGradient(
-            colors = listOf(shirtLit, shirt, shirtShade),
+            colors = listOf(shirtLit, shirt, shirtShade, shirtShade.shade(0.86f)),
             startX = shoulder.x - shoulderHalfW,
             endX = shoulder.x + shoulderHalfW,
         ),
@@ -1352,8 +1358,18 @@ fun DrawScope.drawRealisticCharacter(
         }
     }
     drawLine(shirt, frontShoulder, frontElbow, strokeWidth = armStroke, cap = StrokeCap.Round)
-    drawLine(shirtLit, frontElbow, frontHand, strokeWidth = armStroke * 0.88f, cap = StrokeCap.Round)
-    drawCircle(skin, radius = armStroke * 0.48f, center = frontHand)
+    drawLine(shirtLit, frontShoulder, frontElbow, strokeWidth = armStroke * 0.42f, cap = StrokeCap.Round)
+    drawLine(shirt, frontElbow, frontHand, strokeWidth = armStroke * 0.88f, cap = StrokeCap.Round)
+    drawLine(shirtLit, frontElbow, frontHand, strokeWidth = armStroke * 0.40f, cap = StrokeCap.Round)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(skin.mixWith(Color.White, 0.16f), skin, skinShade),
+            center = Offset(frontHand.x - armStroke * 0.15f, frontHand.y - armStroke * 0.15f),
+            radius = armStroke * 0.65f,
+        ),
+        radius = armStroke * 0.48f,
+        center = frontHand,
+    )
 
     // Sparkling water droplets while washing hands!
     if (isWashingHands) {
@@ -1635,11 +1651,16 @@ fun DrawScope.drawSleepingCharacter(
         )
     }
 
-    // Peaceful sleeping head resting on pillow with hair cap + closed eye arc
+    // Peaceful sleeping head resting on pillow with 3D spherical shading + hair cap + closed eye arc
     val headRx = (cam.unit * 0.102f).coerceAtLeast(2.7f)
     val headRy = headRx * 0.96f
+    val sleepSkin = skinColor.applyMood(cCam)
     drawOval(
-        color = skinColor.applyMood(cCam),
+        brush = Brush.radialGradient(
+            colors = listOf(sleepSkin.mixWith(Color.White, 0.14f), sleepSkin, sleepSkin.shade(0.80f)),
+            center = Offset(headPos.x - headRx * 0.28f, headPos.y - headRy * 0.25f),
+            radius = headRx * 1.35f,
+        ),
         topLeft = Offset(headPos.x - headRx, headPos.y - headRy),
         size = Size(headRx * 2f, headRy * 2f),
     )

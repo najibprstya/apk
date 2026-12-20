@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 
 data class IsoCamera(
@@ -41,11 +43,18 @@ data class IsoCamera(
         return (dx * c - dy * s + pivotX) to (dx * s + dy * c + pivotY)
     }
 
-    // Crisp 30-degree-like architectural isometric projection with full 360° yaw orbit
+    // True 3D architectural 55mm telephoto perspective projection with full 360° yaw orbit
     fun project(x: Float, y: Float, z: Float): Offset {
         val (rx, ry) = rotated(x, y)
-        val sx = originX + (rx - ry) * 0.866f * unit
-        val sy = originY + (rx + ry) * 0.46f * unit - z * 0.94f * unit
+        val dx = rx - pivotX
+        val dy = ry - pivotY
+        val camDepth = dx + dy
+        // Gentle architectural perspective foreshortening so back recedes and front steps forward
+        val persp = (1f / (1f - camDepth * 0.0115f)).coerceIn(0.78f, 1.30f)
+        val pivotScreenX = originX + (pivotX - pivotY) * 0.866f * unit
+        val pivotScreenY = originY + (pivotX + pivotY) * 0.46f * unit
+        val sx = pivotScreenX + (dx - dy) * 0.866f * unit * persp
+        val sy = pivotScreenY + camDepth * 0.46f * unit * persp - z * 0.98f * unit * persp
         return Offset(sx, sy)
     }
 
@@ -89,6 +98,8 @@ fun Color.applyMood(cam: IsoCamera): Color {
     return c.copy(alpha = (c.alpha * cam.alpha).coerceIn(0f, 1f))
 }
 
+private val reusableQuadPath = Path()
+
 fun DrawScope.drawIsoQuad(
     p0: Offset,
     p1: Offset,
@@ -97,17 +108,21 @@ fun DrawScope.drawIsoQuad(
     fill: Color,
     stroke: Color? = null,
     strokeWidth: Float = 1f,
+    brush: Brush? = null,
 ) {
-    val path = Path().apply {
-        moveTo(p0.x, p0.y)
-        lineTo(p1.x, p1.y)
-        lineTo(p2.x, p2.y)
-        lineTo(p3.x, p3.y)
-        close()
+    reusableQuadPath.reset()
+    reusableQuadPath.moveTo(p0.x, p0.y)
+    reusableQuadPath.lineTo(p1.x, p1.y)
+    reusableQuadPath.lineTo(p2.x, p2.y)
+    reusableQuadPath.lineTo(p3.x, p3.y)
+    reusableQuadPath.close()
+    if (brush != null) {
+        drawPath(reusableQuadPath, brush = brush)
+    } else {
+        drawPath(reusableQuadPath, color = fill)
     }
-    drawPath(path, color = fill)
     if (stroke != null && stroke.alpha > 0.01f) {
-        drawPath(path, color = stroke, style = Stroke(width = strokeWidth))
+        drawPath(reusableQuadPath, color = stroke, style = Stroke(width = strokeWidth))
     }
 }
 
@@ -127,6 +142,7 @@ fun DrawScope.drawIsoBox(
     drawTop: Boolean = true,
     drawLeft: Boolean = true,
     drawRight: Boolean = true,
+    useGradient: Boolean = true,
 ) {
     val p001 = cam.project(x, y, z + dz)
     val p101 = cam.project(x + dx, y, z + dz)
@@ -141,39 +157,179 @@ fun DrawScope.drawIsoBox(
     val stroke = strokeColor?.copy(alpha = (strokeColor.alpha * cam.alpha).coerceIn(0f, 1f))
 
     // Hour-aware solar directional shading bias + lightning specular boost
-    val dirBias = (cam.sunShiftX * 0.09f).coerceIn(-0.07f, 0.07f)
-    val flashLift = cam.stormFlash * 0.14f
-    val effLeft = leftColor.shade((1f + dirBias + flashLift).coerceIn(0.84f, 1.18f))
-    val effRight = rightColor.shade((1f - dirBias * 1.15f + flashLift * 0.5f).coerceIn(0.76f, 1.12f))
+    val dirBias = (cam.sunShiftX * 0.11f).coerceIn(-0.08f, 0.08f)
+    val flashLift = cam.stormFlash * 0.16f
+    val effLeft = leftColor.shade((1f + dirBias + flashLift).coerceIn(0.82f, 1.18f))
+    val effRight = rightColor.shade((1f - dirBias * 1.15f + flashLift * 0.5f).coerceIn(0.74f, 1.12f))
     val effTop = topColor.shade((1f + flashLift * 0.9f).coerceIn(0.92f, 1.18f))
+
+    // Skip expensive gradient allocation on tiny micro-geometry to preserve locked 30/60 FPS
+    val maxDim = max(dx, max(dy, dz))
+    val shaded = useGradient && maxDim >= 0.18f && (maxDim * cam.unit) >= 7f
+
+    fun drawLitVerticalFace(a: Offset, b: Offset, c: Offset, d: Offset, base: Color, isShadowSide: Boolean) {
+        val mid = base.applyMood(cam)
+        if (!shaded || mid.alpha < 0.94f) {
+            drawIsoQuad(a, b, c, d, mid, stroke, strokeWidth)
+            return
+        }
+        val topLit = base.mixWith(
+            if (isShadowSide) Color(0xFFE0F2FE) else Color.White,
+            if (cam.isNight) 0.04f else if (isShadowSide) 0.06f else 0.11f,
+        ).applyMood(cam)
+        val botAo = base.shade(if (isShadowSide) 0.80f else 0.84f).applyMood(cam)
+        val start = Offset((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f)
+        val end = Offset((c.x + d.x) * 0.5f, (c.y + d.y) * 0.5f)
+        val brush = if ((end.y - start.y) > 1.5f || (start.y - end.y) > 1.5f) {
+            Brush.linearGradient(colors = listOf(topLit, mid, botAo), start = start, end = end)
+        } else null
+        drawIsoQuad(a, b, c, d, mid, stroke, strokeWidth, brush = brush)
+    }
 
     if (drawLeft || drawRight) {
         if (cam.yawRad == 0f) {
-            if (drawLeft) {
-                drawIsoQuad(p011, p111, p110, p010, effLeft.applyMood(cam), stroke, strokeWidth)
-            }
-            if (drawRight) {
-                drawIsoQuad(p111, p101, p100, p110, effRight.applyMood(cam), stroke, strokeWidth)
-            }
+            if (drawLeft) drawLitVerticalFace(p011, p111, p110, p010, effLeft, isShadowSide = false)
+            if (drawRight) drawLitVerticalFace(p111, p101, p100, p110, effRight, isShadowSide = true)
         } else {
-            data class BoxFace(val a: Offset, val b: Offset, val c: Offset, val d: Offset, val color: Color, val depth: Float, val show: Boolean)
+            data class BoxFace(
+                val a: Offset,
+                val b: Offset,
+                val c: Offset,
+                val d: Offset,
+                val color: Color,
+                val depth: Float,
+                val show: Boolean,
+                val shadow: Boolean,
+            )
             val faces = listOf(
-                BoxFace(p011, p111, p110, p010, effLeft, (p010.y + p110.y) * 0.5f, drawLeft),
-                BoxFace(p111, p101, p100, p110, effRight, (p110.y + p100.y) * 0.5f, drawRight),
-                BoxFace(p101, p001, p000, p100, effLeft.shade(0.92f), (p100.y + p000.y) * 0.5f, drawLeft),
-                BoxFace(p001, p011, p010, p000, effRight.shade(0.92f), (p000.y + p010.y) * 0.5f, drawRight),
+                BoxFace(p011, p111, p110, p010, effLeft, (p010.y + p110.y) * 0.5f, drawLeft, false),
+                BoxFace(p111, p101, p100, p110, effRight, (p110.y + p100.y) * 0.5f, drawRight, true),
+                BoxFace(p101, p001, p000, p100, effLeft.shade(0.90f), (p100.y + p000.y) * 0.5f, drawLeft, false),
+                BoxFace(p001, p011, p010, p000, effRight.shade(0.90f), (p000.y + p010.y) * 0.5f, drawRight, true),
             ).sortedBy { it.depth }.takeLast(2)
             for (f in faces) {
-                if (f.show) {
-                    drawIsoQuad(f.a, f.b, f.c, f.d, f.color.applyMood(cam), stroke, strokeWidth)
-                }
+                if (f.show) drawLitVerticalFace(f.a, f.b, f.c, f.d, f.color, isShadowSide = f.shadow)
             }
         }
     }
-    // Top face (+Z)
+    // Top face (+Z) with soft Blender directional key-light gradient + front edge specular highlight
     if (drawTop) {
-        drawIsoQuad(p001, p101, p111, p011, effTop.applyMood(cam), stroke, strokeWidth)
+        val topMid = effTop.applyMood(cam)
+        val topBrush = if (shaded && topMid.alpha >= 0.94f && kotlin.math.hypot(p111.x - p001.x, p111.y - p001.y) > 4f) {
+            val topHi = effTop.mixWith(Color.White, if (cam.isNight) 0.04f else 0.11f).applyMood(cam)
+            val topLo = effTop.shade(if (cam.isNight) 0.90f else 0.93f).applyMood(cam)
+            Brush.linearGradient(colors = listOf(topLo, topMid, topHi), start = p001, end = p011)
+        } else null
+        drawIsoQuad(p001, p101, p111, p011, topMid, stroke, strokeWidth, brush = topBrush)
+
+        // Crisp subtle Cycles edge bevel along sunlit top ridge for substantial 3D solids
+        if (shaded && dz >= 0.14f && (dx >= 0.36f || dy >= 0.36f) && cam.yawRad == 0f && topMid.alpha >= 0.92f) {
+            val ridgeAlpha = (if (cam.isNight) 0.12f else 0.32f) * cam.alpha
+            drawLine(Color.White.copy(alpha = ridgeAlpha), p011, p111, strokeWidth = (cam.unit * 0.028f).coerceIn(0.7f, 1.5f))
+            drawLine(Color.White.copy(alpha = ridgeAlpha * 0.55f), p111, p101, strokeWidth = (cam.unit * 0.024f).coerceIn(0.6f, 1.2f))
+        }
     }
+}
+
+/**
+ * Blender Cycles-style directional cast sun shadow projected across floor surfaces from walls,
+ * furniture, and building volumes along the solar shadow vector.
+ */
+fun DrawScope.drawCastWallShadow(
+    cam: IsoCamera,
+    x: Float,
+    y: Float,
+    z: Float,
+    dx: Float,
+    dy: Float,
+    height: Float,
+    strength: Float = 0.20f,
+) {
+    val effAlpha = (if (cam.isNight) strength * 0.48f else strength) * cam.alpha
+    if (effAlpha < 0.02f) return
+    val sx = (cam.sunShiftX * height * 1.15f).coerceIn(-2.2f, 2.2f)
+    val sy = (cam.sunShiftY * height * 1.15f).coerceIn(0.18f, 1.65f)
+    val base = Color(0xFF0B1324)
+
+    // Cast shadow from South (+Y) face if sun pushes southward (+Y)
+    val s0 = cam.project(x, y + dy, z)
+    val s1 = cam.project(x + dx, y + dy, z)
+    val s2 = cam.project(x + dx + sx, y + dy + sy, z)
+    val s3 = cam.project(x + sx, y + dy + sy, z)
+    drawIsoQuad(
+        s0, s1, s2, s3,
+        fill = base.copy(alpha = effAlpha),
+        brush = Brush.linearGradient(
+            colors = listOf(base.copy(alpha = effAlpha), base.copy(alpha = effAlpha * 0.45f), Color.Transparent),
+            start = Offset((s0.x + s1.x) * 0.5f, (s0.y + s1.y) * 0.5f),
+            end = Offset((s2.x + s3.x) * 0.5f, (s2.y + s3.y) * 0.5f),
+        ),
+    )
+
+    // Cast shadow from East (+X) face when shadow falls rightward or leftward
+    if (sx >= 0.04f) {
+        val e0 = cam.project(x + dx, y, z)
+        val e1 = cam.project(x + dx + sx, y + sy, z)
+        val e2 = cam.project(x + dx + sx, y + dy + sy, z)
+        val e3 = cam.project(x + dx, y + dy, z)
+        drawIsoQuad(
+            e0, e1, e2, e3,
+            fill = base.copy(alpha = effAlpha * 0.85f),
+            brush = Brush.linearGradient(
+                colors = listOf(base.copy(alpha = effAlpha * 0.88f), base.copy(alpha = effAlpha * 0.35f), Color.Transparent),
+                start = Offset((e0.x + e3.x) * 0.5f, (e0.y + e3.y) * 0.5f),
+                end = Offset((e1.x + e2.x) * 0.5f, (e1.y + e2.y) * 0.5f),
+            ),
+        )
+    } else if (sx <= -0.04f) {
+        val w0 = cam.project(x, y, z)
+        val w1 = cam.project(x + sx, y + sy, z)
+        val w2 = cam.project(x + sx, y + dy + sy, z)
+        val w3 = cam.project(x, y + dy, z)
+        drawIsoQuad(
+            w0, w1, w2, w3,
+            fill = base.copy(alpha = effAlpha * 0.85f),
+            brush = Brush.linearGradient(
+                colors = listOf(base.copy(alpha = effAlpha * 0.88f), base.copy(alpha = effAlpha * 0.35f), Color.Transparent),
+                start = Offset((w0.x + w3.x) * 0.5f, (w0.y + w3.y) * 0.5f),
+                end = Offset((w1.x + w2.x) * 0.5f, (w1.y + w2.y) * 0.5f),
+            ),
+        )
+    }
+}
+
+/**
+ * Volumetric architectural sunlight shaft spilling across interior concrete & oak floors
+ * through perimeter glass curtain walls.
+ */
+fun DrawScope.drawSunlightFloorBeam(
+    cam: IsoCamera,
+    x0: Float,
+    y0: Float,
+    dx: Float,
+    dy: Float,
+    z: Float,
+    beamLengthX: Float,
+    beamLengthY: Float,
+    intensity: Float = 0.14f,
+) {
+    if (cam.isNight) return
+    val beamTint = if (cam.warmTint > 0.15f) Color(0xFFFFEDD5) else Color(0xFFFFFBEB)
+    val a = (intensity * (1f - cam.coolTint * 0.45f) * cam.alpha).coerceIn(0f, 0.25f)
+    if (a < 0.02f) return
+    val p0 = cam.project(x0, y0, z)
+    val p1 = cam.project(x0 + dx, y0 + dy, z)
+    val p2 = cam.project(x0 + dx + beamLengthX, y0 + dy + beamLengthY, z)
+    val p3 = cam.project(x0 + beamLengthX, y0 + beamLengthY, z)
+    drawIsoQuad(
+        p0, p1, p2, p3,
+        fill = beamTint.copy(alpha = a),
+        brush = Brush.linearGradient(
+            colors = listOf(beamTint.copy(alpha = a), beamTint.copy(alpha = a * 0.42f), Color.Transparent),
+            start = Offset((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f),
+            end = Offset((p2.x + p3.x) * 0.5f, (p2.y + p3.y) * 0.5f),
+        ),
+    )
 }
 
 /**
@@ -537,16 +693,31 @@ fun DrawScope.drawIsoWallBackLeft(
     thickness: Float = 0.16f,
     strokeColor: Color? = Color(0x220F172A),
 ) {
+    // Ground ambient occlusion seam right in front of wall
+    val ao0 = cam.project(x, y + thickness, z + 0.004f)
+    val ao1 = cam.project(x + dx, y + thickness, z + 0.004f)
+    drawLine(Color(0xFF0F172A).copy(alpha = 0.16f * cam.alpha), ao0, ao1, strokeWidth = (cam.unit * 0.14f).coerceIn(2f, 6f))
+
     drawIsoBox(
         cam = cam,
         x = x, y = y, z = z,
         dx = dx, dy = thickness, dz = dz,
-        topColor = color.shade(1.03f),
+        topColor = color.shade(1.06f),
         leftColor = color.shade(0.95f),
         rightColor = color.shade(0.84f),
         strokeColor = strokeColor,
         strokeWidth = 0.7f,
     )
+    // Recessed dark architectural baseboard skirting
+    val bbColor = color.shade(0.76f).applyMood(cam)
+    val b0 = cam.project(x, y + thickness, z + 0.06f)
+    val b1 = cam.project(x + dx, y + thickness, z + 0.06f)
+    drawLine(bbColor, b0, b1, strokeWidth = (cam.unit * 0.09f).coerceIn(1.5f, 4.0f))
+
+    // Crisp bright top coping bevel highlight
+    val c0 = cam.project(x, y + thickness, z + dz)
+    val c1 = cam.project(x + dx, y + thickness, z + dz)
+    drawLine(Color.White.copy(alpha = (if (cam.isNight) 0.18f else 0.55f) * cam.alpha), c0, c1, strokeWidth = (cam.unit * 0.04f).coerceIn(0.8f, 2.0f))
 }
 
 fun DrawScope.drawIsoWallBackRight(
@@ -560,16 +731,31 @@ fun DrawScope.drawIsoWallBackRight(
     thickness: Float = 0.16f,
     strokeColor: Color? = Color(0x220F172A),
 ) {
+    // Ground ambient occlusion seam right in front of wall
+    val ao0 = cam.project(x + thickness, y, z + 0.004f)
+    val ao1 = cam.project(x + thickness, y + dy, z + 0.004f)
+    drawLine(Color(0xFF0F172A).copy(alpha = 0.16f * cam.alpha), ao0, ao1, strokeWidth = (cam.unit * 0.14f).coerceIn(2f, 6f))
+
     drawIsoBox(
         cam = cam,
         x = x, y = y, z = z,
         dx = thickness, dy = dy, dz = dz,
-        topColor = color.shade(1.03f),
+        topColor = color.shade(1.06f),
         leftColor = color.shade(0.86f),
         rightColor = color.shade(0.94f),
         strokeColor = strokeColor,
         strokeWidth = 0.7f,
     )
+    // Recessed dark architectural baseboard skirting
+    val bbColor = color.shade(0.76f).applyMood(cam)
+    val b0 = cam.project(x + thickness, y, z + 0.06f)
+    val b1 = cam.project(x + thickness, y + dy, z + 0.06f)
+    drawLine(bbColor, b0, b1, strokeWidth = (cam.unit * 0.09f).coerceIn(1.5f, 4.0f))
+
+    // Crisp bright top coping bevel highlight
+    val c0 = cam.project(x + thickness, y, z + dz)
+    val c1 = cam.project(x + thickness, y + dy, z + dz)
+    drawLine(Color.White.copy(alpha = (if (cam.isNight) 0.18f else 0.55f) * cam.alpha), c0, c1, strokeWidth = (cam.unit * 0.04f).coerceIn(0.8f, 2.0f))
 }
 
 fun DrawScope.drawIsoGlassPartition(
@@ -583,30 +769,40 @@ fun DrawScope.drawIsoGlassPartition(
     isAlongX: Boolean,
     tint: Color = Color(0x45CBE5F7),
 ) {
-    val frame = Color(0xFF94A3B8).applyMood(cam)
-    val glass = (if (cam.isNight) Color(0x427DD3FC) else tint).copy(alpha = tint.alpha * cam.alpha)
+    val frame = Color(0xFF475569).applyMood(cam)
+    val glass = (if (cam.isNight) Color(0x467DD3FC) else tint).copy(alpha = tint.alpha * cam.alpha)
+    val glassHi = (if (cam.isNight) Color(0x58BAE6FD) else Color(0x70FFFFFF)).copy(alpha = (tint.alpha * 1.15f).coerceAtMost(0.55f) * cam.alpha)
     val p0 = cam.project(x, y, z)
     val p1 = cam.project(x + dx, y + dy, z)
     val p2 = cam.project(x + dx, y + dy, z + dz)
     val p3 = cam.project(x, y, z + dz)
 
-    drawIsoQuad(p0, p1, p2, p3, glass, frame, 1.15f * (cam.unit / 24f).coerceIn(0.6f, 1.6f))
-    // Brushed aluminum base shoe channel & bright top handrail cap
-    drawLine(Color(0xFF64748B).applyMood(cam), p0, p1, strokeWidth = (cam.unit * 0.06f).coerceIn(1.2f, 2.8f))
-    drawLine(Color.White.copy(alpha = (if (cam.isNight) 0.35f else 0.80f) * cam.alpha), p3, p2, strokeWidth = (cam.unit * 0.048f).coerceIn(1.0f, 2.2f))
+    drawIsoQuad(
+        p0, p1, p2, p3, glass, frame, 1.15f * (cam.unit / 24f).coerceIn(0.6f, 1.6f),
+        brush = Brush.linearGradient(colors = listOf(glass, glassHi, glass.copy(alpha = glass.alpha * 0.72f)), start = p0, end = p2),
+    )
+    // Anodized dark base shoe channel & brushed top handrail cap
+    drawLine(Color(0xFF334155).applyMood(cam), p0, p1, strokeWidth = (cam.unit * 0.075f).coerceIn(1.4f, 3.2f))
+    drawLine(Color(0xFF64748B).applyMood(cam), p3, p2, strokeWidth = (cam.unit * 0.068f).coerceIn(1.3f, 2.8f))
+    drawLine(Color.White.copy(alpha = (if (cam.isNight) 0.35f else 0.85f) * cam.alpha), p3, p2, strokeWidth = (cam.unit * 0.028f).coerceIn(0.8f, 1.5f))
 
     // Subtle vertical mullions
-    val steps = if (isAlongX) (dx / 0.85f).toInt().coerceAtLeast(1) else (dy / 0.85f).toInt().coerceAtLeast(1)
+    val steps = if (isAlongX) (dx / 0.90f).toInt().coerceAtLeast(1) else (dy / 0.90f).toInt().coerceAtLeast(1)
     for (i in 1 until steps) {
         val t = i.toFloat() / steps
         val b = cam.project(x + dx * t, y + dy * t, z)
         val top = cam.project(x + dx * t, y + dy * t, z + dz)
-        drawLine(frame.copy(alpha = frame.alpha * 0.65f), b, top, strokeWidth = 0.8f * (cam.unit / 26f).coerceIn(0.5f, 1.3f))
+        drawLine(frame.copy(alpha = frame.alpha * 0.60f), b, top, strokeWidth = 0.9f * (cam.unit / 26f).coerceIn(0.5f, 1.4f))
     }
-    // Crisp specular glare stripe
-    val g0 = cam.project(x + dx * 0.25f, y + dy * 0.25f, z + dz * 0.14f)
-    val g1 = cam.project(x + dx * 0.42f, y + dy * 0.42f, z + dz * 0.88f)
-    drawLine(Color.White.copy(alpha = (if (cam.isNight) 0.16f else 0.48f) * cam.alpha), g0, g1, strokeWidth = 2.2f * (cam.unit / 28f).coerceIn(0.5f, 1.4f), cap = StrokeCap.Round)
+    // Primary + secondary diagonal specular sunlight reflection streaks
+    val sheenAlpha = (if (cam.isNight) 0.16f else 0.50f) * cam.alpha
+    val g0 = cam.project(x + dx * 0.22f, y + dy * 0.22f, z + dz * 0.12f)
+    val g1 = cam.project(x + dx * 0.38f, y + dy * 0.38f, z + dz * 0.90f)
+    drawLine(Color.White.copy(alpha = sheenAlpha), g0, g1, strokeWidth = 2.4f * (cam.unit / 28f).coerceIn(0.6f, 1.5f), cap = StrokeCap.Round)
+
+    val g2 = cam.project(x + dx * 0.64f, y + dy * 0.64f, z + dz * 0.20f)
+    val g3 = cam.project(x + dx * 0.72f, y + dy * 0.72f, z + dz * 0.80f)
+    drawLine(Color.White.copy(alpha = sheenAlpha * 0.55f), g2, g3, strokeWidth = 1.4f * (cam.unit / 28f).coerceIn(0.5f, 1.2f), cap = StrokeCap.Round)
 }
 
 fun DrawScope.drawIsoShadowOval(

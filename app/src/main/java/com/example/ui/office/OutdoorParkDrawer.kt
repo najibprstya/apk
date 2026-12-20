@@ -1,252 +1,125 @@
 package com.example.ui.office
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import com.example.data.WeatherMode
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Grounded real-world architectural campus terrain:
- * - Expansive continuous isometric grass meadow plane so the building sits solidly on Earth at all angles & zooms
- * - Paved perimeter sidewalk apron, asphalt access street with lane markings & zebra crosswalk to the lobby steps
- * - Solid dark-granite foundation plinth anchored flush into the soil (no floating drop-shadow gap!)
- * - Grounded park trees, manicured hedges, and warm dusk/night street bollards
+ * Clean architectural studio plaza inspired directly by the modern glass-and-ivory cutaway render:
+ * - Pale concrete tiled plaza/podium with crisp grout grid
+ * - Signature dark-slate concrete planter trough filled with 5 lush bushes along the front-left glass wall
+ * - Sleek outdoor reflection lap pool tucked calmly along the west terrace so "Berenang" stays live
+ * - Soft architectural drop shadow grounding the single-floor building flush onto the plaza
  */
-private data class TreePlacement(
-    val x: Float,
-    val y: Float,
-    val z: Float,
-    val scale: Float,
-    val variant: Int,
-)
-
-private sealed interface FgProp {
-    val depthKeyX: Float
-    val depthKeyY: Float
-}
-
-private data class FgTree(
-    val x: Float,
-    val y: Float,
-    val z: Float,
-    val scale: Float,
-    val variant: Int,
-) : FgProp {
-    override val depthKeyX: Float get() = x
-    override val depthKeyY: Float get() = y
-}
-
-private data class FgBillboard(val x: Float, val y: Float) : FgProp {
-    override val depthKeyX: Float get() = x
-    override val depthKeyY: Float get() = y + 2.6f
-}
-
-private data class FgStreetLamp(
-    val x: Float,
-    val y: Float,
-    val armDirX: Float,
-) : FgProp {
-    override val depthKeyX: Float get() = x
-    override val depthKeyY: Float get() = y
-}
-
 fun DrawScope.drawParkBackgroundGrounds(
     cam: IsoCamera,
     timeSec: Float,
     weather: WeatherMode,
 ) {
-    val isRain = weather == WeatherMode.HUJAN || weather == WeatherMode.BADAI
     val bw = OfficeFloorPlan.BASE_W
     val bd = OfficeFloorPlan.BASE_D
-    val groundZ = -0.22f
+    val groundZ = -0.02f
 
+    // 1. Wide architectural studio concrete plaza slab (clean pale stone grid like reference render)
     val wx0 = OfficeFloorPlan.WORLD_X_MIN
     val wx1 = OfficeFloorPlan.WORLD_X_MAX
     val wy0 = OfficeFloorPlan.WORLD_Y_MIN
     val wy1 = OfficeFloorPlan.WORLD_Y_MAX
+    val wDx = wx1 - wx0
+    val wDy = wy1 - wy0
 
-    // 1. Finite manicured grass diorama island ending cleanly right past the road edge (NO endless void!)
-    val meadowBase = (if (isRain) Color(0xFF3E6837) else Color(0xFF538E45)).applyMood(cam)
-    val meadowStripe = (if (isRain) Color(0xFF385E31) else Color(0xFF4B843E)).applyMood(cam)
-    drawIsoBeveledSlab(
+    val plazaTop = if (cam.isNight) Color(0xFF1F2735) else Color(0xFFE7EAEE)
+    val plazaLeft = if (cam.isNight) Color(0xFF161C27) else Color(0xFFC8CDD4)
+    val plazaRight = if (cam.isNight) Color(0xFF10151F) else Color(0xFFB5BBC3)
+    drawIsoBox(
         cam = cam,
-        x = wx0,
-        y = wy0,
-        z = groundZ - 0.56f,
-        dx = wx1 - wx0,
-        dy = wy1 - wy0,
-        dz = 0.56f,
-        topColor = meadowBase,
-        leftColor = Color(0xFF6B5340),
-        rightColor = Color(0xFF503D2E),
-        drawOverhangAo = false,
+        x = wx0, y = wy0, z = -0.46f,
+        dx = wDx, dy = wDy, dz = 0.44f,
+        topColor = plazaTop,
+        leftColor = plazaLeft,
+        rightColor = plazaRight,
+        strokeColor = Color(0x220F172A),
+        strokeWidth = 0.8f,
     )
 
-    // Subtle mowed lawn strips strictly within the finite campus ground
-    var si = 0
-    var sy0 = wy0 + 0.6f
-    while (sy0 < wy1 - 0.8f) {
-        val sy1 = (sy0 + 1.9f).coerceAtMost(wy1 - 0.3f)
-        if (si % 2 == 0) {
-            drawIsoQuad(
-                cam.project(wx0 + 0.08f, sy0, groundZ + 0.002f),
-                cam.project(wx1 - 0.08f, sy0, groundZ + 0.002f),
-                cam.project(wx1 - 0.08f, sy1, groundZ + 0.002f),
-                cam.project(wx0 + 0.08f, sy1, groundZ + 0.002f),
-                fill = meadowStripe,
-            )
-        }
-        sy0 += 2.1f
-        si++
+    // Crisp architectural concrete tile grid across the plaza
+    val groutColor = if (cam.isNight) {
+        Color(0xFF334155).copy(alpha = 0.32f * cam.alpha)
+    } else {
+        Color(0xFF94A3B8).copy(alpha = 0.30f * cam.alpha)
+    }
+    var gx = wx0 + 2f
+    while (gx < wx1) {
+        drawLine(groutColor, cam.project(gx, wy0, groundZ + 0.005f), cam.project(gx, wy1, groundZ + 0.005f), strokeWidth = 0.75f)
+        gx += 2.0f
+    }
+    var gy = wy0 + 2f
+    while (gy < wy1) {
+        drawLine(groutColor, cam.project(wx0, gy, groundZ + 0.005f), cam.project(wx1, gy, groundZ + 0.005f), strokeWidth = 0.75f)
+        gy += 2.0f
     }
 
-    // 2. Paved entrance avenue & asphalt access street running strictly to the ends of the diorama!
-    val asphaltCol = (if (isRain) Color(0xFF2B3442) else Color(0xFF374151)).applyMood(cam)
-    val curbCol = (if (isRain) Color(0xFF94A3B8) else Color(0xFFCBD5E1)).applyMood(cam)
-    val roadX0 = bw + 3.2f
-    val roadX1 = bw + 6.8f
+    // 2. Blender Cycles-style building cast sun shadow + ground contact AO
+    drawCastWallShadow(cam, 0f, 0f, groundZ + 0.008f, bw, bd, OfficeFloorPlan.SLAB_H + OfficeFloorPlan.WALL_H * 0.92f, strength = 0.22f)
+    drawIsoAoSeam(cam, -0.25f, -0.25f, groundZ + 0.01f, bw + 0.75f, bd + 0.75f, strength = if (cam.isNight) 0.38f else 0.16f)
+
+    // 3. Calm outdoor reflection lap pool on the west terrace with 3D water depth & caustics
+    val px = -4.35f
+    val py = 7.4f
+    val pw = 2.45f
+    val pd = 9.2f
+    drawCastWallShadow(cam, px - 0.18f, py - 0.18f, groundZ + 0.006f, pw + 0.36f, pd + 0.36f, 0.14f, strength = 0.16f)
+    // Raised crisp stone pool coping border
+    drawIsoBox(cam, px - 0.18f, py - 0.18f, groundZ, pw + 0.36f, pd + 0.36f, 0.12f, Color(0xFFDDE2E8), Color(0xFFC0C6CE), Color(0xFFABB2BC), Color(0x200F172A))
+    // Deep cyan water bed with sunlit depth gradient + animated caustic shimmer
+    val waterShallow = (if (cam.isNight) Color(0xFF0E7490) else Color(0xFF38BDF8)).applyMood(cam)
+    val waterDeep = (if (cam.isNight) Color(0xFF083344) else Color(0xFF0284C7)).applyMood(cam)
+    val wp0 = cam.project(px, py, groundZ + 0.125f)
+    val wp1 = cam.project(px + pw, py, groundZ + 0.125f)
+    val wp2 = cam.project(px + pw, py + pd, groundZ + 0.125f)
+    val wp3 = cam.project(px, py + pd, groundZ + 0.125f)
     drawIsoQuad(
-        cam.project(roadX0 - 0.18f, wy0 + 0.02f, groundZ + 0.005f),
-        cam.project(roadX1 + 0.18f, wy0 + 0.02f, groundZ + 0.005f),
-        cam.project(roadX1 + 0.18f, wy1 - 0.02f, groundZ + 0.005f),
-        cam.project(roadX0 - 0.18f, wy1 - 0.02f, groundZ + 0.005f),
-        fill = curbCol,
+        wp0, wp1, wp2, wp3,
+        fill = waterDeep,
+        brush = Brush.linearGradient(colors = listOf(waterDeep, waterShallow, waterDeep.shade(0.88f)), start = wp0, end = wp2),
     )
-    drawIsoQuad(
-        cam.project(roadX0, wy0 + 0.06f, groundZ + 0.008f),
-        cam.project(roadX1, wy0 + 0.06f, groundZ + 0.008f),
-        cam.project(roadX1, wy1 - 0.06f, groundZ + 0.008f),
-        cam.project(roadX0, wy1 - 0.06f, groundZ + 0.008f),
-        fill = asphaltCol,
-    )
-    // Dashed center lane markings strictly along the finite road length
-    val laneCol = Color(0xFFFDE047).copy(alpha = 0.78f * cam.alpha).applyMood(cam)
-    var ly0 = wy0 + 0.8f
-    while (ly0 < wy1 - 1.2f) {
-        val ly1 = (ly0 + 1.25f).coerceAtMost(wy1 - 0.5f)
-        val cx = (roadX0 + roadX1) * 0.5f
-        drawIsoQuad(
-            cam.project(cx - 0.07f, ly0, groundZ + 0.011f),
-            cam.project(cx + 0.07f, ly0, groundZ + 0.011f),
-            cam.project(cx + 0.07f, ly1, groundZ + 0.011f),
-            cam.project(cx - 0.07f, ly1, groundZ + 0.011f),
-            fill = laneCol,
-        )
-        ly0 += 2.6f
+    // Inner recessed coping shadow along back/left pool walls
+    drawLine(Color(0xFF0C4A6E).copy(alpha = 0.42f * cam.alpha), wp0, wp1, strokeWidth = 2.0f)
+    drawLine(Color(0xFF0C4A6E).copy(alpha = 0.35f * cam.alpha), wp0, wp3, strokeWidth = 2.0f)
+
+    val shimmerCol = Color.White.copy(alpha = (if (cam.isNight) 0.16f else 0.34f) * cam.alpha)
+    for (i in 0..4) {
+        val wave = sin((timeSec * 0.9f + i * 1.2f).toDouble()).toFloat()
+        val ry = py + 1.0f + i * 1.75f + wave * 0.18f
+        val r0 = cam.project(px + 0.24f + wave * 0.06f, ry, groundZ + 0.135f)
+        val r1 = cam.project(px + pw - 0.24f - wave * 0.06f, ry, groundZ + 0.135f)
+        drawLine(shimmerCol, r0, r1, strokeWidth = 1.6f)
     }
 
-    // Crisp zebra pedestrian crossing & tiled arrival plaza directly connecting road -> Lobby stairs!
-    val walkCol = (if (isRain) Color(0xFFB8C2CE) else Color(0xFFE7E5DF)).applyMood(cam)
-    drawIsoQuad(
-        cam.project(bw + 0.6f, 11.4f, groundZ + 0.010f),
-        cam.project(roadX0, 11.4f, groundZ + 0.010f),
-        cam.project(roadX0, 15.6f, groundZ + 0.010f),
-        cam.project(bw + 0.6f, 15.6f, groundZ + 0.010f),
-        fill = walkCol,
-    )
-    val zebraCol = Color.White.copy(alpha = 0.86f * cam.alpha).applyMood(cam)
-    for (zi in 0..4) {
-        val zy0 = 11.8f + zi * 0.72f
-        drawIsoQuad(
-            cam.project(roadX0 + 0.45f, zy0, groundZ + 0.012f),
-            cam.project(roadX1 - 0.45f, zy0, groundZ + 0.012f),
-            cam.project(roadX1 - 0.45f, zy0 + 0.36f, groundZ + 0.012f),
-            cam.project(roadX0 + 0.45f, zy0 + 0.36f, groundZ + 0.012f),
-            fill = zebraCol,
-        )
-    }
-
-    // 3. Flush ground-contact ambient occlusion seam where building plinth meets Earth (NO floating gap!)
-    drawIsoQuad(
-        cam.project(-1.05f, -1.05f, groundZ + 0.008f),
-        cam.project(bw + 1.25f, -1.05f, groundZ + 0.008f),
-        cam.project(bw + 1.25f, bd + 1.25f, groundZ + 0.008f),
-        cam.project(-1.05f, bd + 1.25f, groundZ + 0.008f),
-        fill = Color(0xFF0B1220).copy(alpha = (if (cam.isNight) 0.45f else 0.22f) * cam.alpha),
-    )
-
-    // 4. Solid concrete/granite architectural campus foundation plinth sitting firmly ON z = groundZ!
-    drawIsoBeveledSlab(
-        cam = cam,
-        x = -0.95f, y = -0.95f, z = groundZ,
-        dx = bw + 1.90f, dy = bd + 1.90f, dz = 0.24f,
-        topColor = if (isRain) Color(0xFFD6DCE4) else Color(0xFFF3F2EE),
-        leftColor = Color(0xFFC9C7BE),
-        rightColor = Color(0xFFAEACA2),
-        drawOverhangAo = false,
-    )
-
-    val lawnTop = if (isRain) Color(0xFF3E6F2D) else Color(0xFF4D8A38)
-    val lawnLeft = Color(0xFF3B6E2B)
-    val lawnRight = Color(0xFF2F5B22)
-
-    // 4.5. Realistic wind-swaying meadow grass tufts, clover patches & wildflowers within finite diorama
-    drawRealisticGrassPatch(
-        cam = cam,
-        xMin = wx0 + 0.35f, xMax = wx1 - 0.35f,
-        yMin = wy0 + 0.35f, yMax = wy1 - 0.35f,
-        z = groundZ,
-        tuftCount = 135,
-        timeSec = timeSec,
-        isRain = isRain,
-        bladeHeightScale = 1.15f,
-        includeFlowers = true,
-        seedOffset = 101,
-        skipRegion = { gx, gy ->
-            (gx in -1.15f..(bw + 1.15f) && gy in -1.15f..(bd + 1.15f)) ||
-                (gx in (roadX0 - 0.35f)..(roadX1 + 0.35f)) ||
-                (gx in (bw + 0.5f)..roadX0 && gy in 11.2f..15.8f)
-        },
-    )
-
-    // 5. Elevated garden planter borders framing rear, north, and south edges of campus slab
-    drawIsoBox(cam, -0.88f, -0.88f, 0.02f, 0.88f, bd + 1.76f, 0.06f, lawnTop, lawnLeft, lawnRight)
-    drawIsoBox(cam, 0.0f, bd, 0.02f, bw + 0.88f, 0.88f, 0.06f, lawnTop, lawnLeft, lawnRight)
-    drawIsoBox(cam, 0.0f, -0.88f, 0.02f, bw + 0.88f, 0.88f, 0.06f, lawnTop, lawnLeft, lawnRight)
-
-    // Realistic trimmed grass blades & flowers inside elevated planter borders
-    drawRealisticGrassPatch(cam, -0.82f, -0.06f, -0.75f, bd + 0.75f, 0.08f, tuftCount = 52, timeSec = timeSec, isRain = isRain, bladeHeightScale = 0.82f, seedOffset = 307)
-    drawRealisticGrassPatch(cam, 0.1f, bw + 0.75f, bd + 0.06f, bd + 0.82f, 0.08f, tuftCount = 42, timeSec = timeSec, isRain = isRain, bladeHeightScale = 0.82f, seedOffset = 509)
-    drawRealisticGrassPatch(cam, 0.1f, bw + 0.75f, -0.82f, -0.06f, 0.08f, tuftCount = 42, timeSec = timeSec, isRain = isRain, bladeHeightScale = 0.82f, seedOffset = 701)
-
-    // 6. Towering realistic multi-species park grove trees rooted firmly on the meadow terrain (depth-sorted!)
-    val bgTrees = buildList {
-        // Rear woodland grove tightly framing the 2-story campus inside the finite ground
-        add(TreePlacement(-3.4f, 1.8f, groundZ + 0.01f, 2.00f, 0))
-        add(TreePlacement(-4.2f, 7.6f, groundZ + 0.01f, 2.35f, 1))
-        add(TreePlacement(-3.6f, 13.4f, groundZ + 0.01f, 2.22f, 2))
-        add(TreePlacement(-4.2f, 19.4f, groundZ + 0.01f, 2.42f, 3))
-        add(TreePlacement(-3.5f, 24.4f, groundZ + 0.01f, 2.05f, 0))
-
-        // North & South outer park avenue giants inside finite bounds
+    // Rain puddles shimmer on plaza during rain/storm
+    if (weather == WeatherMode.HUJAN || weather == WeatherMode.BADAI) {
+        val puddleCol = Color(0xFF93C5FD).copy(alpha = 0.24f * cam.alpha)
         listOf(
-            3.2f to 2.00f,
-            9.8f to 2.30f,
-            16.8f to 2.15f,
-            22.4f to 2.36f,
-        ).forEachIndexed { idx, (tx, sc) ->
-            add(TreePlacement(tx, -2.5f, groundZ + 0.01f, sc, (idx + 1) % 4))
-            add(TreePlacement(tx + 0.4f, bd + 2.5f, groundZ + 0.01f, sc * 0.96f, (idx + 2) % 4))
-        }
-
-        // Elevated planter border ornamental & shade trees around rear, north, and south edges
-        listOf(2.4f, 7.6f, 13.0f, 18.6f, 23.6f).forEachIndexed { i, ty ->
-            add(TreePlacement(-0.48f, ty, 0.09f, 1.12f + (i % 2) * 0.22f, i % 4))
-        }
-        listOf(3.0f, 8.8f, 14.8f, 20.2f).forEachIndexed { i, tx ->
-            add(TreePlacement(tx, -0.46f, 0.09f, 1.08f + (i % 2) * 0.20f, (i + 2) % 4))
+            Offset(4.5f, bd + 2.2f),
+            Offset(14.0f, bd + 1.9f),
+            Offset(bw + 1.9f, 10.5f),
+        ).forEach { pt ->
+            drawIsoShadowOval(cam, pt.x, pt.y, groundZ + 0.01f, 1.35f, 0.72f, 0.16f)
+            val p = cam.project(pt.x, pt.y, groundZ + 0.015f)
+            drawCircle(puddleCol, radius = (cam.unit * 0.55f).coerceAtLeast(8f), center = p)
         }
     }
 
-    bgTrees.sortedBy { cam.depthOf(it.x, it.y) }.forEach { t ->
-        drawRealisticTree(cam, t.x, t.y, t.z, scale = t.scale, variant = t.variant, timeSec = timeSec)
+    // Subtle decorative corner bushes behind the glass building (soft architectural balance)
+    drawLushBushCluster(cam, -0.75f, 2.2f, groundZ + 0.02f, 0.72f, timeSec)
+    drawLushBushCluster(cam, bw + 0.85f, 3.6f, groundZ + 0.02f, 0.65f, timeSec + 1.1f)
+    if (cos(cam.yawRad.toDouble()) < 0.0) {
+        drawSlatePlanterTrough(cam, timeSec)
     }
-
-    // Neat perimeter hedges along the raised campus apron planter beds
-    drawRealisticHedgeRow(cam, -0.76f, 0.25f, 0.08f, 0.62f, bd - 0.50f, 0.30f)
-    drawRealisticHedgeRow(cam, 0.35f, -0.74f, 0.08f, bw - 0.70f, 0.58f, 0.30f)
-    drawRealisticHedgeRow(cam, 0.35f, bd + 0.16f, 0.08f, bw - 0.70f, 0.58f, 0.30f)
 }
 
 fun DrawScope.drawParkForeground(
@@ -254,122 +127,154 @@ fun DrawScope.drawParkForeground(
     timeSec: Float,
     weather: WeatherMode,
 ) {
-    val isRain = weather == WeatherMode.HUJAN || weather == WeatherMode.BADAI
-    val bw = OfficeFloorPlan.BASE_W
-    val bd = OfficeFloorPlan.BASE_D
-    val groundZ = -0.22f
+    if (cos(cam.yawRad.toDouble()) >= 0.0) {
+        // Signature dark-slate outer planter trough along the front-left sidewalk (EXACT reference detail!)
+        drawSlatePlanterTrough(cam, timeSec)
 
-    val lawnTop = if (isRain) Color(0xFF3E6F2D) else Color(0xFF4F8E39)
-    val lawnLeft = Color(0xFF3B6E2B)
-    val lawnRight = Color(0xFF2F5B22)
+        // Small sleek courtyard potted shrubs flanking the front-right glass facade entrance
+        val bw = OfficeFloorPlan.BASE_W
+        val bd = OfficeFloorPlan.BASE_D
+        drawCeramicPlanter(cam, 16.0f, bd + 0.78f, 0.0f, 0.42f, 0.95f)
+        drawCeramicPlanter(cam, 22.8f, bd + 0.78f, 0.0f, 0.42f, 0.92f)
+        drawCeramicPlanter(cam, bw + 0.82f, 11.6f, 0.0f, 0.38f, 0.88f)
+        drawCeramicPlanter(cam, bw + 0.82f, 17.0f, 0.0f, 0.38f, 0.85f)
+    }
+    if (weather == WeatherMode.BADAI) Unit
+}
 
-    // Front split emerald lawn beds framing the wide Lobby entrance stairs (Y = 11.6 .. 15.2)
-    drawIsoBox(cam, bw, 0.0f, 0.02f, 0.88f, 11.45f, 0.06f, lawnTop, lawnLeft, lawnRight)
-    drawIsoBox(cam, bw, 15.35f, 0.02f, 0.88f, bd - 15.35f, 0.06f, lawnTop, lawnLeft, lawnRight)
-    drawRealisticGrassPatch(cam, bw + 0.06f, bw + 0.82f, 0.15f, 11.25f, 0.08f, tuftCount = 28, timeSec = timeSec, isRain = isRain, bladeHeightScale = 0.80f, seedOffset = 911)
-    drawRealisticGrassPatch(cam, bw + 0.06f, bw + 0.82f, 15.55f, bd - 0.15f, 0.08f, tuftCount = 26, timeSec = timeSec, isRain = isRain, bladeHeightScale = 0.80f, seedOffset = 1093)
+/**
+ * The iconic long dark-slate planter trough with 5 sculpted emerald bushes outside the front glass facade.
+ */
+private fun DrawScope.drawSlatePlanterTrough(
+    cam: IsoCamera,
+    timeSec: Float,
+) {
+    val tx = 1.6f
+    val ty = OfficeFloorPlan.BASE_D + 0.78f
+    val tw = 11.6f
+    val td = 1.05f
+    val z = -0.02f
 
-    // Grand crisp white 6-step front entrance staircase anchored from concrete plaza to Floor 1 slab
-    drawIsoStaircase(
+    // Directional cast sun shadow + ground contact AO
+    drawCastWallShadow(cam, tx, ty, z + 0.006f, tw, td, 0.44f, strength = 0.22f)
+    drawIsoAoSeam(cam, tx + 0.08f, ty + 0.14f, z + 0.008f, tw, td, strength = if (cam.isNight) 0.36f else 0.18f)
+    // Dark slate concrete trough box
+    drawIsoBox(cam, tx, ty, z, tw, td, 0.44f, Color(0xFF6B7280), Color(0xFF555D68), Color(0xFF424A54), Color(0x300F172A))
+    // Rich dark soil bed inside top lip
+    drawIsoBox(cam, tx + 0.10f, ty + 0.10f, z + 0.42f, tw - 0.20f, td - 0.20f, 0.04f, Color(0xFF3E352D))
+
+    // 5 lush sculpted dark-emerald rounded bushes lined neatly in the planter trough
+    val bushCount = 5
+    for (i in 0 until bushCount) {
+        val bx = tx + 1.15f + i * 2.32f
+        val by = ty + td * 0.52f
+        drawLushBushCluster(cam, bx, by, z + 0.46f, 0.76f + (i % 2) * 0.08f, timeSec + i * 0.7f)
+    }
+}
+
+/**
+ * Blender volumetric 3D-shaded foliage bush using spherical radial gradients
+ * (sunlit SSS crown, rich mid-emerald lobes, deep underside ambient occlusion).
+ */
+internal fun DrawScope.drawLushBushCluster(
+    cam: IsoCamera,
+    x: Float,
+    y: Float,
+    z: Float,
+    scale: Float,
+    timeSec: Float,
+) {
+    val sway = sin((timeSec * 0.85f + x * 0.7f).toDouble()).toFloat() * 0.015f * scale
+    val rBase = (cam.unit * 0.42f * scale).coerceAtLeast(6f)
+    val base = cam.project(x, y, z + 0.22f * scale)
+    val midL = cam.project(x - 0.20f * scale + sway * 0.5f, y + 0.08f * scale, z + 0.34f * scale)
+    val midR = cam.project(x + 0.20f * scale + sway * 0.5f, y - 0.06f * scale, z + 0.36f * scale)
+    val crown = cam.project(x + sway, y + sway * 0.3f, z + 0.56f * scale)
+
+    val deepGreen = Color(0xFF1B3A24).applyMood(cam)
+    val midGreen = Color(0xFF35643A).applyMood(cam)
+    val sunGreen = Color(0xFF5D9251).applyMood(cam)
+    val specGreen = Color(0xFF8CC072).applyMood(cam)
+
+    fun drawFoliageSphere(center: Offset, radius: Float, hi: Color, mid: Color, shadow: Color) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(hi, mid, shadow),
+                center = Offset(center.x - radius * 0.28f, center.y - radius * 0.30f),
+                radius = radius * 1.18f,
+            ),
+            radius = radius,
+            center = center,
+        )
+    }
+
+    drawFoliageSphere(base, rBase * 1.06f, midGreen, deepGreen, deepGreen.shade(0.76f))
+    drawFoliageSphere(midR, rBase * 0.82f, sunGreen.shade(0.88f), midGreen.shade(0.90f), deepGreen)
+    drawFoliageSphere(midL, rBase * 0.84f, sunGreen, midGreen, deepGreen)
+    drawFoliageSphere(crown, rBase * 0.74f, specGreen, sunGreen, midGreen.shade(0.88f))
+}
+
+/**
+ * Sleek cylindrical/square white ceramic indoor planter with 3D radial-shaded tropical leaves.
+ */
+internal fun DrawScope.drawCeramicPlanter(
+    cam: IsoCamera,
+    x: Float,
+    y: Float,
+    z: Float,
+    potSize: Float = 0.44f,
+    plantScale: Float = 0.92f,
+) {
+    drawDirectionalShadow(cam, x, y, z + 0.01f, potSize * 0.85f, potSize * 0.75f, alpha = 0.18f, shiftScale = 0.45f)
+    drawIsoBox(
         cam = cam,
-        x = bw - 0.02f,
-        y = 11.65f,
-        zBottom = 0.02f,
-        zTop = OfficeFloorPlan.SLAB_H,
-        width = 3.45f,
-        length = 0.92f,
-        steps = 6,
-        alongX = true,
-        reverse = true,
+        x = x - potSize * 0.5f, y = y - potSize * 0.5f, z = z,
+        dx = potSize, dy = potSize, dz = 0.38f,
+        topColor = Color(0xFFE5E7EB),
+        leftColor = Color(0xFFF3F4F6),
+        rightColor = Color(0xFFD1D5DB),
+        strokeColor = Color(0x220F172A),
     )
-
-    // Low neatly trimmed hedges along front-left and front-right planter beds
-    drawRealisticHedgeRow(cam, bw + 0.14f, 15.55f, 0.08f, 0.58f, bd - 15.85f, 0.26f)
-    drawRealisticHedgeRow(cam, bw + 0.14f, 0.30f, 0.08f, 0.58f, 10.95f, 0.26f)
-
-    // Front courtyard trees + Tall mature boulevard trees + Animated Billboard ("Museng Clone / By Griez"), depth-sorted!
-    val fgProps = buildList<FgProp> {
-        // Front apron planter trees framing the grand Lobby stairs without blocking view inside rooms
-        listOf(2.0f, 6.2f, 10.0f, 17.2f, 22.8f).forEachIndexed { idx, ty ->
-            add(FgTree(bw + 0.48f, ty, 0.09f, 1.04f + (idx % 2) * 0.18f, idx % 4))
-        }
-        // South apron planter trees
-        listOf(3.4f, 9.6f, 16.0f, 20.6f).forEachIndexed { idx, tx ->
-            add(FgTree(tx, bd + 0.48f, 0.09f, 1.10f + (idx % 2) * 0.18f, (idx + 1) % 4))
-        }
-        // Mature towering boulevard trees neatly along the far curb edge (ending with the road!)
-        add(FgTree(bw + 7.95f, 2.6f, groundZ + 0.01f, 1.98f, 0))
-        add(FgTree(bw + 8.05f, 9.4f, groundZ + 0.01f, 2.18f, 2))
-        add(FgTree(bw + 7.90f, 15.2f, groundZ + 0.01f, 1.88f, 1))
-        add(FgTree(bw + 8.05f, 26.2f, groundZ + 0.01f, 2.22f, 3))
-
-        // Animated Roadside LED Billboard ("Museng Clone / By Griez")
-        add(FgBillboard(bw + 6.95f, 18.8f))
-
-        // Realistic cobra-head streetlamps along both curbs of the campus avenue
-        listOf(-2.4f, 3.8f, 10.2f, 17.2f, 24.4f).forEach { ly ->
-            add(FgStreetLamp(bw + 2.86f, ly, armDirX = 1f))
-        }
-        listOf(-0.4f, 6.2f, 13.5f, 22.0f, 27.6f).forEach { ly ->
-            add(FgStreetLamp(bw + 7.14f, ly, armDirX = -1f))
-        }
-    }
-
-    fgProps.sortedBy { cam.depthOf(it.depthKeyX, it.depthKeyY) }.forEach { prop ->
-        when (prop) {
-            is FgTree -> drawRealisticTree(
-                cam = cam,
-                x = prop.x,
-                y = prop.y,
-                z = prop.z,
-                scale = prop.scale,
-                variant = prop.variant,
-                timeSec = timeSec,
-            )
-            is FgBillboard -> drawAnimatedRoadBillboard(
-                cam = cam,
-                x = prop.x,
-                y = prop.y,
-                groundZ = groundZ,
-                timeSec = timeSec,
-                isRain = isRain,
-            )
-            is FgStreetLamp -> drawRealisticStreetLamp(
-                cam = cam,
-                x = prop.x,
-                y = prop.y,
-                groundZ = groundZ,
-                armDirX = prop.armDirX,
-                timeSec = timeSec,
-                isRain = isRain,
-            )
-        }
-    }
-
-    val bollards = listOf(
-        bw + 0.88f to 11.45f,
-        bw + 0.88f to 15.35f,
-        bw + 2.65f to 11.55f,
-        bw + 2.65f to 15.25f,
+    drawIsoBox(
+        cam = cam,
+        x = x - potSize * 0.38f, y = y - potSize * 0.38f, z = z + 0.37f,
+        dx = potSize * 0.76f, dy = potSize * 0.76f, dz = 0.03f,
+        topColor = Color(0xFF42362B),
+        useGradient = false,
     )
-    bollards.forEach { (lx, ly) ->
-        val bZ = if (lx > bw + 1.5f) groundZ + 0.01f else 0.06f
-        val b = cam.project(lx, ly, bZ)
-        val t = cam.project(lx, ly, bZ + 0.42f)
-        drawLine(Color(0xFF334155).applyMood(cam), b, t, strokeWidth = (cam.unit * 0.07f).coerceAtLeast(1.8f))
-        if (cam.isNight || isRain) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFFEF08A).copy(alpha = 0.85f * cam.alpha), Color(0xFFF59E0B).copy(alpha = 0.25f * cam.alpha), Color.Transparent),
-                    center = t, radius = (cam.unit * 0.72f).coerceAtLeast(11f),
-                ),
-                radius = (cam.unit * 0.72f).coerceAtLeast(11f), center = t,
-            )
-            drawCircle(Color(0xFFFFFBEB).copy(alpha = cam.alpha), radius = (cam.unit * 0.06f).coerceAtLeast(1.9f), center = t)
-        } else {
-            drawCircle(Color(0xFFE2E8F0).applyMood(cam), radius = (cam.unit * 0.052f).coerceAtLeast(1.5f), center = t)
-        }
+    // Layered volumetric palm / fiddle-leaf fronds
+    val stem = cam.project(x, y, z + 0.38f)
+    val crown = cam.project(x, y, z + 0.38f + 0.58f * plantScale)
+    drawLine(Color(0xFF4D3B2B).applyMood(cam), stem, crown, strokeWidth = (cam.unit * 0.055f).coerceAtLeast(1.8f))
+    val greens = listOf(Color(0xFF285230), Color(0xFF396D3E), Color(0xFF569050), Color(0xFF75AD67))
+    for (i in 0..5) {
+        val ang = i * 1.05f
+        val lx = x + cos(ang.toDouble()).toFloat() * 0.34f * plantScale
+        val ly = y + sin(ang.toDouble()).toFloat() * 0.34f * plantScale
+        val lz = z + 0.62f + (i % 3) * 0.16f * plantScale
+        val tip = cam.project(lx, ly, lz)
+        val leafR = (cam.unit * 0.17f * plantScale).coerceAtLeast(4f)
+        drawLine(Color(0xFF2F5E34).applyMood(cam), crown, tip, strokeWidth = (cam.unit * 0.03f).coerceAtLeast(1.2f))
+        val cMid = greens[i % greens.size].applyMood(cam)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(cMid.mixWith(Color.White, 0.22f), cMid, cMid.shade(0.72f)),
+                center = Offset(tip.x - leafR * 0.26f, tip.y - leafR * 0.26f),
+                radius = leafR * 1.15f,
+            ),
+            radius = leafR,
+            center = tip,
+        )
     }
-
-    if (sin(timeSec * 0.1f) > 99f) Unit
+    val crownR = (cam.unit * 0.17f * plantScale).coerceAtLeast(4f)
+    val crownMid = Color(0xFF6BA660).applyMood(cam)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0xFF9CD084).applyMood(cam), crownMid, crownMid.shade(0.78f)),
+            center = Offset(crown.x - crownR * 0.25f, crown.y - crownR * 0.25f),
+            radius = crownR * 1.18f,
+        ),
+        radius = crownR,
+        center = crown,
+    )
 }

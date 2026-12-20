@@ -12,6 +12,7 @@ import android.os.Environment
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
@@ -39,14 +40,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +61,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -90,11 +94,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.example.data.AccountSlot
+import com.example.data.NetworkProxyConfig
+import com.example.data.NetworkProxyRepository
+import com.example.data.RegionProfile
 import com.example.data.SlotPrefsRepository
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.IndigoPrimary
 import com.example.ui.theme.MusengTheme
+import kotlinx.coroutines.launch
 
 abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var webView: WebView? = null
@@ -107,8 +120,13 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var loadErrorMsg by mutableStateOf<String?>(null)
     private var isLinked by mutableStateOf(false)
     private var isExpanded by mutableStateOf(false)
+    private var showSwitcherBar by mutableStateOf(true)
     private var allSlots by mutableStateOf<List<AccountSlot>>(emptyList())
+    private var linkedMap by mutableStateOf<Map<Int, Boolean>>(emptyMap())
+    private var networkConfig by mutableStateOf(NetworkProxyConfig())
     private var pendingPrompt: String? = null
+    private var isVpnActive by mutableStateOf(false)
+    private var autoFailoverAttempted = false
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -139,6 +157,12 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             }
         }
 
+    private fun refreshLinkedSnapshot() {
+        val loaded = SlotPrefsRepository.loadAll(this)
+        allSlots = loaded
+        linkedMap = loaded.associate { it.id to SlotPrefsRepository.isCrossProcessLinked(this, it.id) }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         // Multi-process WebView isolation: must run before creating any WebView in this process
@@ -151,12 +175,20 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
         )
         disableTransition()
 
-        allSlots = SlotPrefsRepository.loadAll(this)
+        refreshLinkedSnapshot()
+        networkConfig = NetworkProxyRepository.load(this)
+        isVpnActive = NetworkProxyRepository.isDeviceVpnActive(this)
         val rawInitialUrl = intent.getStringExtra(EXTRA_SLOT_URL)
             ?.let { SlotPrefsRepository.sanitizeUrl(it) }
             ?: SlotPrefsRepository.urlForSlot(this, slot)
@@ -166,7 +198,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             ?: SlotPrefsRepository.nameForSlot(this, slot)
         currentTitle = slotName
         currentUrl = startUrl
-        isLinked = SlotPrefsRepository.isCrossProcessLinked(this, slot)
+        isLinked = linkedMap[slot] == true
         pendingPrompt = intent.getStringExtra(EXTRA_INITIAL_PROMPT)?.trim()?.takeIf { it.isNotEmpty() }
 
         onBackPressedDispatcher.addCallback(
@@ -187,40 +219,42 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             MusengTheme(darkTheme = false) {
                 val backdropInteraction = remember { MutableInteractionSource() }
                 val cardInteraction = remember { MutableInteractionSource() }
+                val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                val switcherVisible = showSwitcherBar
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(if (isExpanded) Color.White else Color(0x660B1120))
+                        .background(if (isExpanded) Color.White else Color(0x520B1120))
                         .clickable(
                             interactionSource = backdropInteraction,
                             indication = null,
                         ) {
                             if (!isExpanded) finishWithResult()
                         }
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .windowInsetsPadding(safeInsets)
                         .imePadding()
                         .padding(
-                            horizontal = if (isExpanded) 0.dp else 14.dp,
-                            vertical = if (isExpanded) 0.dp else 10.dp,
+                            horizontal = if (isExpanded) 0.dp else 8.dp,
+                            vertical = if (isExpanded) 0.dp else 6.dp,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val cardShape = if (isExpanded) RoundedCornerShape(0.dp) else RoundedCornerShape(22.dp)
+                    val cardShape = if (isExpanded) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp)
                     Surface(
                         shape = cardShape,
                         color = Color.White,
                         border = if (isExpanded) null else BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                        shadowElevation = if (isExpanded) 0.dp else 20.dp,
+                        shadowElevation = 0.dp, // Avoid heavy translucent GPU blur over office canvas
                         modifier = Modifier
                             .then(
                                 if (isExpanded) {
                                     Modifier.fillMaxSize()
                                 } else {
                                     Modifier
-                                        .fillMaxWidth(0.96f)
-                                        .widthIn(max = 880.dp)
-                                        .fillMaxHeight(0.94f)
+                                        .fillMaxWidth(0.99f)
+                                        .widthIn(max = 1040.dp)
+                                        .fillMaxHeight(0.98f)
                                 },
                             )
                             .clickable(
@@ -235,24 +269,23 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                 .fillMaxSize()
                                 .background(Color.White),
                         ) {
-                            // Compact live Muse AI dialog header
+                            // Ultra-slim top bar so Muse AI chat gets maximum vertical height!
                             Surface(
                                 color = Color(0xFFFAFAFC),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
-                                        .padding(start = 10.dp, end = 4.dp),
+                                        .height(if (isExpanded) 40.dp else 44.dp)
+                                        .padding(start = 8.dp, end = 2.dp),
                                 ) {
-                                    // Muse AI brand badge
                                     Box(
                                         modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(RoundedCornerShape(9.dp))
+                                            .size(24.dp)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .background(
                                                 Brush.linearGradient(
                                                     listOf(Color(0xFF6366F1), Color(0xFF7C3AED)),
@@ -264,70 +297,65 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                             imageVector = Icons.Rounded.AutoAwesome,
                                             contentDescription = "Muse AI",
                                             tint = Color.White,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(14.dp),
                                         )
                                     }
 
-                                    Spacer(modifier = Modifier.size(2.dp))
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.Center,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 6.dp),
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (isLinked) EmeraldOnline else Color(0xFFF59E0B),
-                                                    ),
-                                            )
-                                            Text(
-                                                text = currentTitle,
-                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                ),
-                                                color = Color(0xFF0F172A),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isLinked) EmeraldOnline else Color(0xFFF59E0B)),
+                                        )
                                         Text(
-                                            text = if (isLinked) {
-                                                "Obrolan Muse AI Realtime • Langsung"
-                                            } else {
-                                                "Masuk ke akun muse.ai untuk mulai obrolan"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                            color = if (isLinked) Color(0xFF059669) else Color(0xFF64748B),
+                                            text = currentTitle,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            color = Color(0xFF0F172A),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
+                                        val netTag = when {
+                                            isVpnActive -> "VPN"
+                                            else -> networkConfig.compactHudBadge()
+                                        }
+                                        if (netTag != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (isVpnActive) Color(0xFFECFDF5) else Color(0xFFEEF2FF))
+                                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = netTag,
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isVpnActive) EmeraldOnline else IndigoPrimary,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
                                     }
 
-                                    // Login / Link confirmation chip
+                                    // Compact Akun toggle chip (lets user hide/show Akun 1..10 bar anytime!)
                                     Box(
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(
-                                                if (isLinked) Color(0xFFECFDF5) else Color(0xFFEEF2FF),
-                                            )
-                                            .clickable {
-                                                markSlotLinked("muse.ai")
-                                                Toast.makeText(
-                                                    this@BaseSlotActivity,
-                                                    "$slotName aktif & siap obrolan realtime!",
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }
-                                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                                            .testTag("slot_link_confirm_button"),
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (switcherVisible) Color(0xFFEEF2FF) else Color(0xFFF1F5F9))
+                                            .clickable { showSwitcherBar = !showSwitcherBar }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("slot_toggle_switcher_button"),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Row(
@@ -335,21 +363,45 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = "Status koneksi Muse AI",
-                                                tint = if (isLinked) EmeraldOnline else IndigoPrimary,
+                                                imageVector = Icons.Rounded.Group,
+                                                contentDescription = "Pilih Akun",
+                                                tint = IndigoPrimary,
                                                 modifier = Modifier.size(13.dp),
                                             )
                                             Text(
-                                                text = if (isLinked) "Terhubung" else "Aktifkan",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                ),
-                                                color = if (isLinked) Color(0xFF047857) else IndigoPrimary,
+                                                text = "Akun $slot",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IndigoPrimary,
                                                 maxLines = 1,
                                             )
                                         }
+                                    }
+
+                                    // Compact status/sync pill
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isLinked) Color(0xFFECFDF5) else Color(0xFFFFFBEB))
+                                            .clickable {
+                                                markSlotLinked("muse.ai")
+                                                Toast.makeText(
+                                                    this@BaseSlotActivity,
+                                                    "$slotName terhubung!",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                                            .testTag("slot_link_confirm_button"),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = if (isLinked) "Terhubung" else "Aktifkan",
+                                            tint = if (isLinked) EmeraldOnline else Color(0xFFF59E0B),
+                                            modifier = Modifier.size(15.dp),
+                                        )
                                     }
 
                                     IconButton(
@@ -363,7 +415,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                             contentDescription = "Kembali",
                                             tint = Color(0xFF334155),
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier.size(17.dp),
                                         )
                                     }
 
@@ -384,12 +436,17 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                             imageVector = Icons.Rounded.Refresh,
                                             contentDescription = "Muat ulang",
                                             tint = IndigoPrimary,
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier.size(17.dp),
                                         )
                                     }
 
                                     IconButton(
-                                        onClick = { isExpanded = !isExpanded },
+                                        onClick = {
+                                            val nextExp = !isExpanded
+                                            isExpanded = nextExp
+                                            // Auto-hide switcher bar in fullscreen so chat occupies ~90%+ of screen!
+                                            showSwitcherBar = !nextExp
+                                        },
                                         modifier = Modifier.testTag("slot_expand_toggle_button"),
                                     ) {
                                         Icon(
@@ -398,9 +455,9 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                             } else {
                                                 Icons.Rounded.OpenInFull
                                             },
-                                            contentDescription = if (isExpanded) "Perkecil dialog" else "Perbesar layar penuh",
+                                            contentDescription = if (isExpanded) "Perkecil dialog" else "Layar penuh",
                                             tint = Color(0xFF334155),
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier.size(17.dp),
                                         )
                                     }
 
@@ -412,81 +469,79 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "Tutup dialog obrolan",
                                             tint = Color(0xFF334155),
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(19.dp),
                                         )
                                     }
                                 }
                             }
 
-                            // Instant Akun 1..10 account switcher strip right inside the floating dialog
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color(0xFFF8FAFC))
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            ) {
-                                allSlots.forEach { acc ->
-                                    val selected = acc.id == slot
-                                    val accLinked = if (selected) {
-                                        isLinked
-                                    } else {
-                                        SlotPrefsRepository.isCrossProcessLinked(this@BaseSlotActivity, acc.id)
-                                    }
-                                    val dotColor = Color(acc.shirtColorHex)
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) Color(0xFFEEF2FF) else Color.White,
-                                        border = BorderStroke(
-                                            width = if (selected) 1.5.dp else 1.dp,
-                                            color = if (selected) IndigoPrimary else Color(0xFFE2E8F0),
-                                        ),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable {
-                                                if (!selected) switchToSlot(acc.id)
-                                            }
-                                            .testTag("slot_switcher_chip_${acc.id}"),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            // Collapsible Akun 1..10 strip (cached linked state, zero disk I/O per frame!)
+                            if (switcherVisible) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFFF8FAFC))
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    allSlots.forEach { acc ->
+                                        val selected = acc.id == slot
+                                        val accLinked = if (selected) isLinked else (linkedMap[acc.id] == true)
+                                        val dotColor = Color(acc.shirtColorHex)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) Color(0xFFEEF2FF) else Color.White,
+                                            border = BorderStroke(
+                                                width = if (selected) 1.5.dp else 1.dp,
+                                                color = if (selected) IndigoPrimary else Color(0xFFE2E8F0),
+                                            ),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    if (!selected) switchToSlot(acc.id)
+                                                }
+                                                .testTag("slot_switcher_chip_${acc.id}"),
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(18.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor),
-                                                contentAlignment = Alignment.Center,
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                             ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = acc.id.toString(),
+                                                        color = Color.White,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
                                                 Text(
-                                                    text = acc.id.toString(),
-                                                    color = Color.White,
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                    text = acc.name,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 10.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    ),
+                                                    color = if (selected) Color(0xFF1E1B4B) else Color(0xFF334155),
+                                                    maxLines = 1,
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (accLinked) EmeraldOnline else Color(0xFFF59E0B),
+                                                        ),
                                                 )
                                             }
-                                            Text(
-                                                text = acc.name,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                ),
-                                                color = if (selected) Color(0xFF1E1B4B) else Color(0xFF334155),
-                                                maxLines = 1,
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (accLinked) EmeraldOnline else Color(0xFFF59E0B),
-                                                    ),
-                                            )
                                         }
                                     }
                                 }
@@ -501,11 +556,11 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                     trackColor = Color(0xFFEEF2FF),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(2.5.dp),
+                                        .height(2.dp),
                                 )
                             }
 
-                            // Live, realtime Muse AI chat directly inside this floating card (no redirect!)
+                            // Hardware-accelerated live, realtime Muse AI WebView filling 100% of remaining space!
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -517,11 +572,13 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                     factory = { ctx ->
                                         WebView(ctx).apply {
                                             webView = this
+                                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                                             layoutParams = ViewGroup.LayoutParams(
                                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                             )
                                             setBackgroundColor(android.graphics.Color.WHITE)
+                                            setInitialScale(0)
                                             CookieManager.getInstance().setAcceptCookie(true)
                                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                             settings.apply {
@@ -529,8 +586,9 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 domStorageEnabled = true
                                                 databaseEnabled = true
                                                 mediaPlaybackRequiresUserGesture = false
-                                                loadWithOverviewMode = true
+                                                loadWithOverviewMode = false
                                                 useWideViewPort = true
+                                                textZoom = 100
                                                 allowFileAccess = false
                                                 allowContentAccess = true
                                                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -542,7 +600,27 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     ?.replace("; wv", "")
                                                     ?: userAgentString
                                             }
+                                            val tzScript = NetworkProxyRepository.buildTimeZoneLockScript(networkConfig)
+                                            if (tzScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                                runCatching {
+                                                    WebViewCompat.addDocumentStartJavaScript(this, tzScript, setOf("*"))
+                                                }
+                                            }
                                             webViewClient = object : WebViewClient() {
+                                                override fun onReceivedHttpAuthRequest(
+                                                    view: WebView?,
+                                                    handler: HttpAuthHandler?,
+                                                    host: String?,
+                                                    realm: String?,
+                                                ) {
+                                                    val profile = networkConfig.activeProxyProfile
+                                                    if (networkConfig.isProxyActive && profile.username.isNotBlank() && handler != null) {
+                                                        handler.proceed(profile.username.trim(), profile.password)
+                                                    } else {
+                                                        super.onReceivedHttpAuthRequest(view, handler, host, realm)
+                                                    }
+                                                }
+
                                                 override fun onPageStarted(
                                                     view: WebView?,
                                                     url: String?,
@@ -551,11 +629,17 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     isPageLoading = true
                                                     loadErrorMsg = null
                                                     if (!url.isNullOrBlank()) currentUrl = url
+                                                    if (tzScript.isNotEmpty()) {
+                                                        view?.evaluateJavascript(tzScript, null)
+                                                    }
                                                 }
 
                                                 override fun onPageFinished(view: WebView?, url: String?) {
                                                     isPageLoading = false
                                                     if (!url.isNullOrBlank()) currentUrl = url
+                                                    if (tzScript.isNotEmpty()) {
+                                                        view?.evaluateJavascript(tzScript, null)
+                                                    }
                                                     view?.title?.takeIf { it.isNotBlank() && it != "about:blank" }?.let { pageTitle ->
                                                         currentTitle = if (pageTitle.length > 18) {
                                                             "$slotName • ${pageTitle.take(18)}"
@@ -563,10 +647,10 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                             "$slotName • $pageTitle"
                                                         }
                                                     }
-                                                    // Detect Muse 404 route (/login) and auto-recover to home chat URL
+                                                    // Ensure Muse AI stretches full width edge-to-edge without wasted side margins
                                                     if (url != null && url.contains("muse.ai", ignoreCase = true)) {
                                                         view?.evaluateJavascript(
-                                                            "(function(){var t=(document.body&&document.body.innerText)||'';return JSON.stringify({notFound:t.indexOf('Halaman tidak ditemukan')>=0||t.indexOf('Page not found')>=0,hasChat:t.indexOf('Kirim pesan')>=0||t.indexOf('sedang bekerja')>=0||t.indexOf('Send a message')>=0||t.indexOf('New chat')>=0,len:t.trim().length});})();",
+                                                            "(function(){if(!document.getElementById('museng-fullwidth')){var s=document.createElement('style');s.id='museng-fullwidth';s.textContent='html,body{width:100%!important;max-width:100vw!important;margin:0!important;padding:0!important;}main,[class*=\"max-w\"]{max-width:100%!important;}';document.head&&document.head.appendChild(s);}var t=(document.body&&document.body.innerText)||'';return JSON.stringify({notFound:t.indexOf('Halaman tidak ditemukan')>=0||t.indexOf('Page not found')>=0,hasChat:t.indexOf('Kirim pesan')>=0||t.indexOf('sedang bekerja')>=0||t.indexOf('Send a message')>=0||t.indexOf('New chat')>=0});})();",
                                                         ) { res ->
                                                             val raw = res.orEmpty()
                                                             val notFound = raw.contains("\"notFound\":true")
@@ -592,10 +676,56 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     error: WebResourceError?,
                                                 ) {
                                                     if (request?.isForMainFrame == true) {
-                                                        isPageLoading = false
-                                                        loadErrorMsg = error?.description?.toString()
-                                                            ?.takeIf { it.isNotBlank() }
-                                                            ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
+                                                        val errDesc = error?.description?.toString().orEmpty()
+                                                        val isProxyLikeError = networkConfig.isProxyActive &&
+                                                            (errDesc.contains("PROXY", true) ||
+                                                                errDesc.contains("TIMED_OUT", true) ||
+                                                                errDesc.contains("CONNECTION_REFUSED", true) ||
+                                                                errDesc.contains("CONNECTION_RESET", true) ||
+                                                                errDesc.contains("TUNNEL", true) ||
+                                                                error?.errorCode in listOf(-2, -6, -8, -11))
+                                                        if (isProxyLikeError && networkConfig.isAutoProxyActive && networkConfig.autoFailoverEnabled && !autoFailoverAttempted) {
+                                                            autoFailoverAttempted = true
+                                                            val cc = if (networkConfig.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US"
+                                                            Toast.makeText(
+                                                                this@BaseSlotActivity,
+                                                                "Proxy lambat/putus, mencari server $cc baru...",
+                                                                Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                            lifecycleScope.launch {
+                                                                val scan = NetworkProxyRepository.fetchAndVerifyBestProxy(cc)
+                                                                val best = scan.bestNode
+                                                                if (best != null) {
+                                                                    val targetRegion = NetworkProxyRepository.regionForVerifiedNode(best.countryCode, best.verifiedTimeZone)
+                                                                    val updatedProfiles = networkConfig.profiles.toMutableMap().apply {
+                                                                        put(targetRegion.key, best.toServerProfile(targetRegion.key))
+                                                                    }
+                                                                    val nextCfg = networkConfig.copy(
+                                                                        selectedRegion = targetRegion,
+                                                                        lockTimeZone = true,
+                                                                        proxyEnabled = true,
+                                                                        isAutoProxyActive = true,
+                                                                        lastAutoNodeLabel = best.label,
+                                                                        profiles = updatedProfiles,
+                                                                    )
+                                                                    NetworkProxyRepository.save(this@BaseSlotActivity, nextCfg)
+                                                                    networkConfig = NetworkProxyRepository.load(this@BaseSlotActivity)
+                                                                    loadErrorMsg = null
+                                                                    isPageLoading = true
+                                                                    applyWebViewProxy(networkConfig) {
+                                                                        view?.loadUrl(normalizeMuseUrl(currentUrl.ifBlank { startUrl }))
+                                                                    }
+                                                                } else {
+                                                                    isPageLoading = false
+                                                                    loadErrorMsg = errDesc.ifBlank { "Proxy gagal merespons (${error?.errorCode ?: -1})" }
+                                                                }
+                                                            }
+                                                        } else {
+                                                            isPageLoading = false
+                                                            loadErrorMsg = errDesc
+                                                                .takeIf { it.isNotBlank() }
+                                                                ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
+                                                        }
                                                     }
                                                 }
 
@@ -720,36 +850,47 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     ).show()
                                                 }
                                             }
-                                            if (savedInstanceState != null) {
-                                                restoreState(savedInstanceState)
-                                            } else {
-                                                loadUrl(startUrl)
+                                            val startLoading: () -> Unit = {
+                                                if (savedInstanceState != null) {
+                                                    restoreState(savedInstanceState)
+                                                } else {
+                                                    val headers = if (networkConfig.spoofLocale && networkConfig.selectedRegion != com.example.data.RegionProfile.DEFAULT) {
+                                                        mapOf("Accept-Language" to networkConfig.selectedRegion.acceptLanguage)
+                                                    } else {
+                                                        emptyMap()
+                                                    }
+                                                    if (headers.isNotEmpty()) {
+                                                        loadUrl(startUrl, headers)
+                                                    } else {
+                                                        loadUrl(startUrl)
+                                                    }
+                                                }
                                             }
+                                            applyWebViewProxy(networkConfig, onReady = startLoading)
                                         }
                                     },
                                 )
 
                                 if (isPageLoading && loadProgress < 80 && loadErrorMsg == null) {
                                     Surface(
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = Color(0xF5FFFFFF),
                                         border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                        shadowElevation = 8.dp,
                                         modifier = Modifier.align(Alignment.Center),
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             CircularProgressIndicator(
                                                 color = IndigoPrimary,
                                                 strokeWidth = 2.5.dp,
-                                                modifier = Modifier.size(18.dp),
+                                                modifier = Modifier.size(16.dp),
                                             )
                                             Text(
                                                 text = "Memuat Muse AI (${loadProgress.coerceIn(5, 99)}%)...",
-                                                style = MaterialTheme.typography.labelLarge,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 color = Color(0xFF0F172A),
                                             )
                                         }
@@ -758,17 +899,16 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
 
                                 loadErrorMsg?.let { errMsg ->
                                     Surface(
-                                        shape = RoundedCornerShape(20.dp),
+                                        shape = RoundedCornerShape(18.dp),
                                         color = Color(0xFAFFFFFF),
                                         border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                        shadowElevation = 12.dp,
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .padding(20.dp)
-                                            .widthIn(max = 420.dp),
+                                            .padding(18.dp)
+                                            .widthIn(max = 400.dp),
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(18.dp),
+                                            modifier = Modifier.padding(16.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                         ) {
                                             Text(
@@ -783,7 +923,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 color = Color(0xFF64748B),
                                                 textAlign = TextAlign.Center,
                                             )
-                                            Spacer(modifier = Modifier.height(14.dp))
+                                            Spacer(modifier = Modifier.height(12.dp))
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Button(
                                                     onClick = {
@@ -822,6 +962,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         if (!isLinked) {
             isLinked = true
         }
+        linkedMap = linkedMap.toMutableMap().apply { put(slot, true) }
         SlotPrefsRepository.writeCrossProcessMuseLink(this, slot, handle)
     }
 
@@ -877,8 +1018,45 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        allSlots = SlotPrefsRepository.loadAll(this)
+        refreshLinkedSnapshot()
+        val freshCfg = NetworkProxyRepository.load(this)
+        isVpnActive = NetworkProxyRepository.isDeviceVpnActive(this)
+        if (freshCfg.updatedAtMs != networkConfig.updatedAtMs) {
+            networkConfig = freshCfg
+            applyWebViewProxy(freshCfg) {
+                webView?.reload()
+            }
+        }
         webView?.onResume()
+    }
+
+    private fun applyWebViewProxy(config: NetworkProxyConfig, onReady: () -> Unit) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            onReady()
+            return
+        }
+        val executor = java.util.concurrent.Executor { runnable -> runOnUiThread(runnable) }
+        val profile = config.activeProxyProfile
+        val rule = if (config.isProxyActive) profile.proxyRuleString() else null
+        runCatching {
+            if (!rule.isNullOrBlank()) {
+                val builder = ProxyConfig.Builder().addProxyRule(rule)
+                if (config.bypassLocal) {
+                    builder.bypassSimpleHostnames()
+                    builder.addBypassRule("localhost")
+                    builder.addBypassRule("127.0.0.1")
+                }
+                ProxyController.getInstance().setProxyOverride(builder.build(), executor) {
+                    onReady()
+                }
+            } else {
+                ProxyController.getInstance().clearProxyOverride(executor) {
+                    onReady()
+                }
+            }
+        }.onFailure {
+            onReady()
+        }
     }
 
     override fun onDestroy() {

@@ -15,10 +15,13 @@ import com.example.ai.configureAppCheck
 import com.example.data.AccountSlot
 import com.example.slots.BaseSlotActivity
 import com.example.slots.slotActivityClass
+import com.example.ui.AppScreen
 import com.example.ui.OfficeViewModel
 import com.example.ui.dashboard.AboutMusengDialog
 import com.example.ui.dashboard.ChatSheetDialog
+import com.example.ui.dashboard.LofiPlayerDialog
 import com.example.ui.dashboard.ManageAccountsDialog
+import com.example.ui.dashboard.NetworkProxyScreen
 import com.example.ui.dashboard.OfficeHudScreen
 import com.example.ui.dashboard.SlotEditorDialog
 import com.example.ui.theme.MusengTheme
@@ -78,44 +81,72 @@ class MainActivity : ComponentActivity() {
             }
 
             MusengTheme(darkTheme = state.isNight) {
-                OfficeHudScreen(
-                    state = state,
-                    onOpenSlot = { slot ->
-                        if (state.isSlotSleeping(slot.id)) {
-                            viewModel.wakeSlot(slot)
-                        } else {
-                            launchSlot(slot)
-                        }
-                    },
-                    onEditSlot = { slot -> viewModel.openSlotEditor(slot) },
-                    onSelectZone = { zone -> viewModel.selectZone(zone) },
-                    onSelectFloor = { floor -> viewModel.selectFloor(floor) },
-                    onSearchChange = { q -> viewModel.setSearchQuery(q) },
-                    onFavoritesToggle = { fav -> viewModel.setFavoritesOnly(fav) },
-                    onCycleLighting = { viewModel.cycleLightingMode() },
-                    onCycleWeather = { viewModel.cycleWeatherMode() },
-                    onZoomBy = { delta -> viewModel.zoomBy(delta) },
-                    onRotateCamera = { deltaDeg -> viewModel.rotateCameraBy(deltaDeg) },
-                    onResetCamera = { viewModel.resetCamera() },
-                    onTriggerActivity = { activity -> viewModel.triggerActivity(activity) },
-                    onTriggerGossip = { viewModel.triggerGossipBurst() },
-                    onToggleNews = { viewModel.toggleNewsPanel() },
-                    onCloseNews = { viewModel.toggleNewsPanel(false) },
-                    onRefreshNews = { viewModel.refreshNews() },
-                    onBroadcastHeadline = { viewModel.broadcastHeadline(it) },
-                    onOpenAbout = { viewModel.setShowAbout(true) },
-                    onOpenManage = { viewModel.setShowManageSheet(true) },
-                    onOpenChat = {
-                        val preferred = state.slots.find { it.id == lastChatSlotId }
-                            ?: state.slots.firstOrNull { it.museAiLinked }
-                            ?: state.slots.firstOrNull()
-                        if (preferred != null) {
-                            launchSlot(preferred)
-                        }
-                    },
-                    onWakeAll = { viewModel.wakeAllSlots() },
-                    onSleepAll = { viewModel.sleepAllSlots() },
-                )
+                if (state.activeScreen == AppScreen.NETWORK) {
+                    NetworkProxyScreen(
+                        config = state.networkConfig,
+                        isNight = state.isNight,
+                        isVpnConnected = state.isVpnConnected,
+                        isCheckingIp = state.isCheckingIp,
+                        ipResult = state.ipCheckResult,
+                        isTestingProxy = state.isTestingProxy,
+                        proxyTestResult = state.proxyTestResult,
+                        isAutoScanning = state.isAutoScanningProxy,
+                        autoScanCountry = state.autoScanCountry,
+                        autoScanStatus = state.autoScanStatus,
+                        autoScanError = state.autoScanError,
+                        verifiedNodes = state.verifiedProxyNodes,
+                        toastMessage = state.networkToast,
+                        onBackToLobby = { viewModel.openScreen(AppScreen.LOBBY) },
+                        onSaveConfig = { cfg -> viewModel.saveNetworkConfig(cfg) },
+                        onCheckCurrentIp = { viewModel.checkCurrentIp() },
+                        onTestProxy = { profile -> viewModel.testProxyProfile(profile) },
+                        onAutoConnect = { cc -> viewModel.autoConnectCountry(cc) },
+                        onSelectVerifiedNode = { node -> viewModel.applyVerifiedNode(node) },
+                        onDisconnectProxy = { viewModel.disconnectProxy() },
+                    )
+                } else {
+                    OfficeHudScreen(
+                        state = state,
+                        onOpenSlot = { slot ->
+                            if (state.isSlotSleeping(slot.id)) {
+                                viewModel.wakeSlot(slot)
+                            } else {
+                                launchSlot(slot)
+                            }
+                        },
+                        onEditSlot = { slot -> viewModel.openSlotEditor(slot) },
+                        onSelectZone = { zone -> viewModel.selectZone(zone) },
+                        onSelectFloor = { floor -> viewModel.selectFloor(floor) },
+                        onSearchChange = { q -> viewModel.setSearchQuery(q) },
+                        onFavoritesToggle = { fav -> viewModel.setFavoritesOnly(fav) },
+                        onCycleLighting = { viewModel.cycleLightingMode() },
+                        onCycleWeather = { viewModel.cycleWeatherMode() },
+                        onToggleFps = { viewModel.toggleTargetFps() },
+                        onZoomBy = { delta -> viewModel.zoomBy(delta) },
+                        onRotateCamera = { deltaDeg -> viewModel.rotateCameraBy(deltaDeg) },
+                        onResetCamera = { viewModel.resetCamera() },
+                        onTriggerActivity = { activity -> viewModel.triggerActivity(activity) },
+                        onTriggerGossip = { viewModel.triggerGossipBurst() },
+                        onToggleNews = { viewModel.toggleNewsPanel() },
+                        onCloseNews = { viewModel.toggleNewsPanel(false) },
+                        onRefreshNews = { viewModel.refreshNews() },
+                        onBroadcastHeadline = { viewModel.broadcastHeadline(it) },
+                        onOpenAbout = { viewModel.setShowAbout(true) },
+                        onOpenManage = { viewModel.setShowManageSheet(true) },
+                        onOpenChat = {
+                            val preferred = state.slots.find { it.id == lastChatSlotId }
+                                ?: state.slots.firstOrNull { it.museAiLinked }
+                                ?: state.slots.firstOrNull()
+                            if (preferred != null) {
+                                launchSlot(preferred)
+                            }
+                        },
+                        onOpenLofi = { viewModel.setShowLofiDialog(true) },
+                        onOpenNetwork = { viewModel.openScreen(AppScreen.NETWORK) },
+                        onWakeAll = { viewModel.wakeAllSlots() },
+                        onSleepAll = { viewModel.sleepAllSlots() },
+                    )
+                }
 
                 if (state.showManageSheet) {
                     ManageAccountsDialog(
@@ -184,6 +215,34 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                if (state.showLofiDialog) {
+                    LofiPlayerDialog(
+                        tracks = state.lofiTracks,
+                        activeTrack = state.activeLofiTrack,
+                        isPlaying = state.isLofiPlaying,
+                        volume = state.lofiVolume,
+                        shuffle = state.lofiShuffle,
+                        repeatOne = state.lofiRepeatOne,
+                        rainEnabled = state.lofiRainEnabled,
+                        vinylEnabled = state.lofiVinylEnabled,
+                        positionSec = state.lofiPositionSec,
+                        durationSec = state.lofiDurationSec,
+                        sleepMinutes = state.lofiSleepMinutes,
+                        isNight = state.isNight,
+                        onTogglePlayPause = { viewModel.toggleLofiPlayPause() },
+                        onSelectTrack = { viewModel.selectLofiTrack(it) },
+                        onNext = { viewModel.nextLofiTrack() },
+                        onPrev = { viewModel.prevLofiTrack() },
+                        onToggleShuffle = { viewModel.toggleLofiShuffle() },
+                        onToggleRepeat = { viewModel.toggleLofiRepeatOne() },
+                        onVolumeChange = { viewModel.setLofiVolume(it) },
+                        onToggleRain = { viewModel.toggleLofiRain() },
+                        onToggleVinyl = { viewModel.toggleLofiVinyl() },
+                        onCycleSleepTimer = { viewModel.cycleLofiSleepTimer() },
+                        onDismiss = { viewModel.setShowLofiDialog(false) },
+                    )
+                }
+
                 if (state.showAboutDialog) {
                     AboutMusengDialog(onDismiss = { viewModel.setShowAbout(false) })
                 }
@@ -194,6 +253,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.reloadSlots()
+        viewModel.reloadNetworkState()
         viewModel.refreshNewsIfStale24h()
     }
 

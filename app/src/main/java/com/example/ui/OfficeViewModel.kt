@@ -1,20 +1,31 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.MuseAiChatService
+import com.example.audio.LofiAudioEngine
+import com.example.audio.LofiCatalog
+import com.example.audio.LofiPrefsRepository
+import com.example.audio.LofiPrefsSnapshot
+import com.example.audio.LofiTrack
 import com.example.data.AccountSlot
 import com.example.data.BubbleKind
 import com.example.data.CharacterActivity
 import com.example.data.CharacterBubble
 import com.example.data.ChatMessage
 import com.example.data.ChatPrefsRepository
+import com.example.data.IpCheckResult
 import com.example.data.LightingMode
+import com.example.data.NetworkProxyConfig
+import com.example.data.NetworkProxyRepository
 import com.example.data.NewsHeadline
 import com.example.data.NewsRepository
 import com.example.data.OfficeZone
+import com.example.data.ProxyServerProfile
+import com.example.data.PublicProxyCandidate
 import com.example.data.ResolvedPhase
 import com.example.data.SlotPrefsRepository
 import com.example.data.WeatherMode
@@ -31,6 +42,11 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
+enum class AppScreen {
+    LOBBY,
+    NETWORK,
+}
+
 data class CameraCommand(
     val seq: Long,
     val centerX: Float,
@@ -41,6 +57,19 @@ data class CameraCommand(
 )
 
 data class OfficeUiState(
+    val activeScreen: AppScreen = AppScreen.LOBBY,
+    val networkConfig: NetworkProxyConfig = NetworkProxyConfig(),
+    val isVpnConnected: Boolean = false,
+    val isCheckingIp: Boolean = false,
+    val ipCheckResult: IpCheckResult? = null,
+    val isTestingProxy: Boolean = false,
+    val proxyTestResult: IpCheckResult? = null,
+    val isAutoScanningProxy: Boolean = false,
+    val autoScanCountry: String = "",
+    val autoScanStatus: String = "",
+    val autoScanError: String = "",
+    val verifiedProxyNodes: List<PublicProxyCandidate> = emptyList(),
+    val networkToast: String? = null,
     val slots: List<AccountSlot> = emptyList(),
     val selectedZone: OfficeZone = OfficeZone.SEMUA,
     val selectedFloor: Int = 0, // 0 = All, 1 = L1, 2 = L2, 3 = L3
@@ -48,6 +77,7 @@ data class OfficeUiState(
     val favoritesOnly: Boolean = false,
     val lightingMode: LightingMode = LightingMode.AUTO,
     val weatherMode: WeatherMode = WeatherMode.CERAH,
+    val targetFps: Int = 30,
     val clockText: String = "--.--",
     val clockPhase: ResolvedPhase = ResolvedPhase.SIANG,
     val wibHourFloat: Float = 12f,
@@ -74,7 +104,21 @@ data class OfficeUiState(
     val characterActivities: Map<Int, CharacterActivity> = emptyMap(),
     val activeFocusActivity: CharacterActivity? = null,
     val cameraCommand: CameraCommand? = null,
+    val lofiTracks: List<LofiTrack> = LofiCatalog.tracks,
+    val activeLofiTrackId: String = LofiCatalog.tracks.first().id,
+    val isLofiPlaying: Boolean = false,
+    val lofiVolume: Float = 0.65f,
+    val lofiShuffle: Boolean = false,
+    val lofiRepeatOne: Boolean = false,
+    val lofiRainEnabled: Boolean = true,
+    val lofiVinylEnabled: Boolean = true,
+    val lofiPositionSec: Int = 0,
+    val lofiDurationSec: Int = LofiCatalog.tracks.first().durationSec,
+    val lofiSleepMinutes: Int = 0,
+    val showLofiDialog: Boolean = false,
 ) {
+    val activeLofiTrack: LofiTrack
+        get() = lofiTracks.firstOrNull { it.id == activeLofiTrackId } ?: LofiCatalog.tracks.first()
     val linkedMuseCount: Int get() = slots.count { it.museAiLinked }
     val effectivePhase: ResolvedPhase
         get() = when (lightingMode) {
@@ -148,6 +192,18 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private var commandSeq = 1L
     private var speakerCursor = 0
     private var chatterTick = 0
+    private var lofiSleepJob: kotlinx.coroutines.Job? = null
+    private val lofiEngine: LofiAudioEngine by lazy {
+        LofiAudioEngine(
+            scope = viewModelScope,
+            onProgressSec = { pos, dur ->
+                _uiState.update { it.copy(lofiPositionSec = pos, lofiDurationSec = dur) }
+            },
+            onTrackCompleted = {
+                viewModelScope.launch { handleLofiTrackCompleted() }
+            },
+        )
+    }
 
     private val gossipLeadIns = listOf(
         "Eh udah baca? ",
@@ -206,6 +262,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val cachedNews = NewsRepository.loadCached(application)
         val lastNewsMs = NewsRepository.lastUpdatedAtMs(application)
         val loadedChats = ChatPrefsRepository.loadAll(application)
+        val netConfig = NetworkProxyRepository.load(application)
+        val vpnActive = NetworkProxyRepository.isDeviceVpnActive(application)
+        val savedFps = application
+            .getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_TARGET_FPS, 30)
+            .let { if (it >= 60) 60 else 30 }
+        val lofiPrefs = LofiPrefsRepository.load(application)
+        val initialTrack = LofiCatalog.byId(lofiPrefs.trackId)
         val (clockText, phase, hf) = currentWibClock()
         _uiState.update {
             it.copy(
@@ -213,6 +277,16 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 headlines = cachedNews,
                 lastNewsUpdatedAtMs = lastNewsMs,
                 chatMessagesBySlot = loadedChats,
+                networkConfig = netConfig,
+                isVpnConnected = vpnActive,
+                targetFps = savedFps,
+                activeLofiTrackId = initialTrack.id,
+                lofiVolume = lofiPrefs.volume,
+                lofiRainEnabled = lofiPrefs.rainEnabled,
+                lofiVinylEnabled = lofiPrefs.vinylEnabled,
+                lofiShuffle = lofiPrefs.shuffle,
+                lofiRepeatOne = lofiPrefs.repeatOne,
+                lofiDurationSec = initialTrack.durationSec,
                 clockText = clockText,
                 clockPhase = phase,
                 wibHourFloat = hf,
@@ -597,6 +671,32 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.copy(weatherMode = next, activeBubbles = updatedBubbles)
         }
+    }
+
+    fun toggleTargetFps() {
+        val nextFps = if (_uiState.value.targetFps >= 60) 30 else 60
+        getApplication<Application>()
+            .getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_TARGET_FPS, nextFps)
+            .apply()
+        val label = if (nextFps <= 30) {
+            "Mode 30 FPS aktif (Hemat Baterai)"
+        } else {
+            "Mode 60 FPS aktif (Animasi Mulus)"
+        }
+        _uiState.update { state ->
+            state.copy(
+                targetFps = nextFps,
+                wakingToast = label,
+            )
+        }
+        scheduleToastClear()
+    }
+
+    private companion object {
+        const val UI_PREFS_NAME = "museng_ui_prefs"
+        const val KEY_TARGET_FPS = "target_fps"
     }
 
     fun wakeSlot(slot: AccountSlot) {
@@ -1194,5 +1294,360 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun reloadSlots() {
         _uiState.update { it.copy(slots = SlotPrefsRepository.loadAll(getApplication())) }
+    }
+
+    fun openScreen(screen: AppScreen) {
+        val vpn = NetworkProxyRepository.isDeviceVpnActive(getApplication())
+        _uiState.update { it.copy(activeScreen = screen, isVpnConnected = vpn) }
+    }
+
+    fun reloadNetworkState() {
+        val app = getApplication<Application>()
+        _uiState.update {
+            it.copy(
+                networkConfig = NetworkProxyRepository.load(app),
+                isVpnConnected = NetworkProxyRepository.isDeviceVpnActive(app),
+            )
+        }
+    }
+
+    fun saveNetworkConfig(config: NetworkProxyConfig) {
+        val app = getApplication<Application>()
+        NetworkProxyRepository.save(app, config)
+        val reloaded = NetworkProxyRepository.load(app)
+        val msg = when {
+            reloaded.isProxyActive -> "Proxy ${reloaded.selectedRegion.badgeCode} & Lock TZ disimpan untuk 10 akun!"
+            reloaded.isTimeZoneLockActive -> "Lock TZ (${reloaded.activeTimeZoneId}) aktif di semua slot Muse AI!"
+            else -> "Pengaturan jaringan direset ke Default."
+        }
+        _uiState.update { it.copy(networkConfig = reloaded, networkToast = msg, wakingToast = msg) }
+        scheduleToastClear()
+        viewModelScope.launch {
+            delay(2_800L)
+            _uiState.update { it.copy(networkToast = null) }
+        }
+    }
+
+    fun checkCurrentIp() {
+        if (_uiState.value.isCheckingIp) return
+        val app = getApplication<Application>()
+        val vpn = NetworkProxyRepository.isDeviceVpnActive(app)
+        val currentCfg = _uiState.value.networkConfig
+        val activeProxy = if (currentCfg.isProxyActive) currentCfg.activeProxyProfile else null
+        _uiState.update { it.copy(isCheckingIp = true, isVpnConnected = vpn) }
+        viewModelScope.launch {
+            val res = NetworkProxyRepository.checkPublicIp(activeProxy)
+            _uiState.update {
+                it.copy(
+                    isCheckingIp = false,
+                    ipCheckResult = res,
+                    isVpnConnected = NetworkProxyRepository.isDeviceVpnActive(app),
+                )
+            }
+        }
+    }
+
+    fun testProxyProfile(profile: ProxyServerProfile) {
+        if (_uiState.value.isTestingProxy || !profile.isValid) return
+        _uiState.update { it.copy(isTestingProxy = true, proxyTestResult = null) }
+        viewModelScope.launch {
+            val res = NetworkProxyRepository.checkPublicIp(profile)
+            _uiState.update { it.copy(isTestingProxy = false, proxyTestResult = res) }
+        }
+    }
+
+    fun autoConnectCountry(countryCode: String) {
+        if (_uiState.value.isAutoScanningProxy) return
+        val cc = if (countryCode.equals("SG", ignoreCase = true)) "SG" else "US"
+        _uiState.update {
+            it.copy(
+                isAutoScanningProxy = true,
+                autoScanCountry = cc,
+                autoScanStatus = "Mencari server ${if (cc == "SG") "Singapura" else "Amerika"} tercepat...",
+                autoScanError = "",
+            )
+        }
+        viewModelScope.launch {
+            val scan = NetworkProxyRepository.fetchAndVerifyBestProxy(
+                targetCountry = cc,
+                onProgress = { msg ->
+                    _uiState.update { it.copy(autoScanStatus = msg) }
+                },
+            )
+            val best = scan.bestNode
+            if (best == null) {
+                _uiState.update {
+                    it.copy(
+                        isAutoScanningProxy = false,
+                        autoScanStatus = "",
+                        autoScanError = scan.errorMessage,
+                        verifiedProxyNodes = emptyList(),
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isAutoScanningProxy = false,
+                        autoScanStatus = "",
+                        autoScanError = "",
+                        verifiedProxyNodes = scan.verifiedNodes,
+                    )
+                }
+                applyVerifiedNode(best)
+            }
+        }
+    }
+
+    fun applyVerifiedNode(node: PublicProxyCandidate) {
+        val app = getApplication<Application>()
+        val current = _uiState.value.networkConfig
+        val targetRegion = NetworkProxyRepository.regionForVerifiedNode(node.countryCode, node.verifiedTimeZone)
+        val serverProfile = node.toServerProfile(targetRegion.key)
+        val updatedProfiles = current.profiles.toMutableMap().apply {
+            put(targetRegion.key, serverProfile)
+        }
+        val nextConfig = current.copy(
+            selectedRegion = targetRegion,
+            lockTimeZone = true,
+            spoofLocale = true,
+            spoofGeolocation = true,
+            proxyEnabled = true,
+            isAutoProxyActive = true,
+            lastAutoNodeLabel = node.label,
+            profiles = updatedProfiles,
+            customTimeZoneId = node.verifiedTimeZone.ifBlank { current.customTimeZoneId },
+        )
+        NetworkProxyRepository.save(app, nextConfig)
+        val reloaded = NetworkProxyRepository.load(app)
+        val ipRes = IpCheckResult(
+            isSuccess = true,
+            ip = node.verifiedIp.ifBlank { node.host },
+            country = if (node.countryCode == "SG") "Singapore" else "United States",
+            countryCode = node.countryCode,
+            city = node.verifiedCity,
+            timeZone = node.verifiedTimeZone.ifBlank { targetRegion.defaultTimeZoneId },
+            isp = node.isp,
+            latencyMs = node.latencyMs,
+            usedProxy = true,
+        )
+        val msg = "Terhubung otomatis ke ${targetRegion.label} (${node.latencyMs} ms) + Lock TZ!"
+        _uiState.update {
+            it.copy(
+                networkConfig = reloaded,
+                ipCheckResult = ipRes,
+                proxyTestResult = ipRes,
+                networkToast = msg,
+                wakingToast = msg,
+            )
+        }
+        scheduleToastClear()
+        viewModelScope.launch {
+            delay(3_200L)
+            _uiState.update { it.copy(networkToast = null) }
+        }
+    }
+
+    fun disconnectProxy() {
+        val app = getApplication<Application>()
+        val current = _uiState.value.networkConfig
+        val next = current.copy(
+            proxyEnabled = false,
+            isAutoProxyActive = false,
+            lastAutoNodeLabel = "",
+        )
+        NetworkProxyRepository.save(app, next)
+        val reloaded = NetworkProxyRepository.load(app)
+        val msg = "Proxy dimatikan. Koneksi kembali langsung (Direct)."
+        _uiState.update {
+            it.copy(
+                networkConfig = reloaded,
+                networkToast = msg,
+                wakingToast = msg,
+            )
+        }
+        scheduleToastClear()
+        viewModelScope.launch {
+            delay(2_600L)
+            _uiState.update { it.copy(networkToast = null) }
+        }
+    }
+
+    // --- Lofi Music Player Controls ---
+
+    fun setShowLofiDialog(show: Boolean) {
+        _uiState.update { it.copy(showLofiDialog = show) }
+    }
+
+    fun toggleLofiPlayPause() {
+        val state = _uiState.value
+        if (state.isLofiPlaying) {
+            lofiEngine.pause()
+            _uiState.update { it.copy(isLofiPlaying = false) }
+        } else {
+            val track = state.activeLofiTrack
+            lofiEngine.configure(
+                track = track,
+                volume = state.lofiVolume,
+                rainEnabled = state.lofiRainEnabled,
+                vinylEnabled = state.lofiVinylEnabled,
+            )
+            lofiEngine.play(track)
+            _uiState.update {
+                it.copy(
+                    isLofiPlaying = true,
+                    lofiDurationSec = track.durationSec,
+                    wakingToast = "Memutar Lofi: ${track.title}",
+                )
+            }
+            scheduleToastClear()
+        }
+    }
+
+    fun selectLofiTrack(track: LofiTrack, autoPlay: Boolean = true) {
+        val state = _uiState.value
+        val useRain = track.defaultRain || state.lofiRainEnabled
+        val useVinyl = track.defaultVinyl || state.lofiVinylEnabled
+        lofiEngine.configure(
+            track = track,
+            volume = state.lofiVolume,
+            rainEnabled = track.defaultRain,
+            vinylEnabled = track.defaultVinyl,
+        )
+        val shouldPlay = autoPlay || state.isLofiPlaying
+        if (shouldPlay) {
+            lofiEngine.play(track)
+        }
+        _uiState.update {
+            it.copy(
+                activeLofiTrackId = track.id,
+                isLofiPlaying = shouldPlay,
+                lofiRainEnabled = track.defaultRain,
+                lofiVinylEnabled = track.defaultVinyl,
+                lofiPositionSec = 0,
+                lofiDurationSec = track.durationSec,
+                wakingToast = if (shouldPlay) "Lofi: ${track.title}" else null,
+            )
+        }
+        persistLofiPrefs()
+        if (shouldPlay) scheduleToastClear()
+    }
+
+    fun nextLofiTrack() {
+        val state = _uiState.value
+        val list = state.lofiTracks
+        if (list.isEmpty()) return
+        val curIdx = list.indexOfFirst { it.id == state.activeLofiTrackId }.coerceAtLeast(0)
+        val nextTrack = if (state.lofiShuffle && list.size > 1) {
+            val others = list.filter { it.id != state.activeLofiTrackId }
+            others.random()
+        } else {
+            list[(curIdx + 1) % list.size]
+        }
+        selectLofiTrack(nextTrack, autoPlay = true)
+    }
+
+    fun prevLofiTrack() {
+        val state = _uiState.value
+        val list = state.lofiTracks
+        if (list.isEmpty()) return
+        val curIdx = list.indexOfFirst { it.id == state.activeLofiTrackId }.coerceAtLeast(0)
+        val prevTrack = list[(curIdx - 1 + list.size) % list.size]
+        selectLofiTrack(prevTrack, autoPlay = true)
+    }
+
+    fun toggleLofiShuffle() {
+        _uiState.update { it.copy(lofiShuffle = !it.lofiShuffle) }
+        persistLofiPrefs()
+    }
+
+    fun toggleLofiRepeatOne() {
+        _uiState.update { it.copy(lofiRepeatOne = !it.lofiRepeatOne) }
+        persistLofiPrefs()
+    }
+
+    fun setLofiVolume(vol: Float) {
+        val clamped = vol.coerceIn(0f, 1f)
+        _uiState.update {
+            it.copy(lofiVolume = clamped)
+        }
+        val state = _uiState.value
+        lofiEngine.updateMix(clamped, state.lofiRainEnabled, state.lofiVinylEnabled)
+        persistLofiPrefs()
+    }
+
+    fun toggleLofiRain() {
+        val next = !_uiState.value.lofiRainEnabled
+        _uiState.update { it.copy(lofiRainEnabled = next) }
+        val state = _uiState.value
+        lofiEngine.updateMix(state.lofiVolume, next, state.lofiVinylEnabled)
+        persistLofiPrefs()
+    }
+
+    fun toggleLofiVinyl() {
+        val next = !_uiState.value.lofiVinylEnabled
+        _uiState.update { it.copy(lofiVinylEnabled = next) }
+        val state = _uiState.value
+        lofiEngine.updateMix(state.lofiVolume, state.lofiRainEnabled, next)
+        persistLofiPrefs()
+    }
+
+    fun cycleLofiSleepTimer() {
+        val options = listOf(0, 15, 30, 60)
+        val cur = _uiState.value.lofiSleepMinutes
+        val next = options[(options.indexOf(cur) + 1) % options.size]
+        lofiSleepJob?.cancel()
+        if (next > 0) {
+            lofiSleepJob = viewModelScope.launch {
+                delay(next * 60_000L)
+                lofiEngine.pause()
+                _uiState.update {
+                    it.copy(
+                        isLofiPlaying = false,
+                        lofiSleepMinutes = 0,
+                        wakingToast = "Timer tidur selesai • musik Lofi dijeda.",
+                    )
+                }
+                scheduleToastClear()
+            }
+        }
+        _uiState.update {
+            it.copy(
+                lofiSleepMinutes = next,
+                wakingToast = if (next == 0) "Timer tidur Lofi dimatikan" else "Timer tidur Lofi: $next menit",
+            )
+        }
+        scheduleToastClear()
+    }
+
+    private fun handleLofiTrackCompleted() {
+        val state = _uiState.value
+        if (!state.isLofiPlaying) return
+        if (state.lofiRepeatOne) {
+            lofiEngine.play(state.activeLofiTrack)
+            _uiState.update { it.copy(lofiPositionSec = 0) }
+        } else {
+            nextLofiTrack()
+        }
+    }
+
+    private fun persistLofiPrefs() {
+        val state = _uiState.value
+        LofiPrefsRepository.save(
+            getApplication(),
+            LofiPrefsSnapshot(
+                trackId = state.activeLofiTrackId,
+                volume = state.lofiVolume,
+                rainEnabled = state.lofiRainEnabled,
+                vinylEnabled = state.lofiVinylEnabled,
+                shuffle = state.lofiShuffle,
+                repeatOne = state.lofiRepeatOne,
+            ),
+        )
+    }
+
+    override fun onCleared() {
+        lofiSleepJob?.cancel()
+        lofiEngine.stopAndRelease()
+        super.onCleared()
     }
 }
