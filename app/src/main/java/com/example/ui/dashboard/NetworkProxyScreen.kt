@@ -679,6 +679,19 @@ private fun IdentityCheckCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val routeText = when {
+                            ipResult.museReachable && ipResult.googleReachable -> "Muse AI & Google Login siap diakses"
+                            ipResult.museReachable -> "Muse AI bisa diakses"
+                            else -> ipResult.errorMessage.ifBlank { "Proxy belum tembus internet ke Muse AI — ganti node lain" }
+                        }
+                        Text(
+                            text = routeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.8.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = if (ipResult.museReachable) EmeraldOnline else Color(0xFFDC2626),
+                        )
                     } else if (ipResult != null && ipResult.errorMessage.isNotBlank()) {
                         Text(
                             text = ipResult.errorMessage,
@@ -1546,16 +1559,17 @@ private fun ProxyConfigCard(
 
                 // Live Proxy Test Result Banner
                 testResult?.let { res ->
+                    val fullyReady = res.isSuccess && res.museReachable
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (res.isSuccess) EmeraldOnline.copy(alpha = 0.14f) else Color(0x18DC2626),
+                                if (fullyReady) EmeraldOnline.copy(alpha = 0.14f) else Color(0x18DC2626),
                             )
                             .border(
                                 1.dp,
-                                if (res.isSuccess) EmeraldOnline.copy(alpha = 0.4f) else Color(0x44DC2626),
+                                if (fullyReady) EmeraldOnline.copy(alpha = 0.4f) else Color(0x44DC2626),
                                 RoundedCornerShape(12.dp),
                             )
                             .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1563,22 +1577,28 @@ private fun ProxyConfigCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = if (res.isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            imageVector = if (fullyReady) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
                             contentDescription = null,
-                            tint = if (res.isSuccess) EmeraldOnline else Color(0xFFDC2626),
+                            tint = if (fullyReady) EmeraldOnline else Color(0xFFDC2626),
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (res.isSuccess) {
-                                "Proxy OK • IP ${res.ip} ${if (res.countryCode.isNotBlank()) "(${res.countryCode})" else ""} • ${res.latencyMs} ms"
-                            } else {
-                                "Proxy gagal: ${res.errorMessage}"
+                            text = when {
+                                fullyReady -> {
+                                    "Proxy OK & Siap Muse AI • IP ${res.ip} ${if (res.countryCode.isNotBlank()) "(${res.countryCode})" else ""} • ${res.latencyMs} ms"
+                                }
+                                res.isSuccess -> {
+                                    "Terhubung ke IP ${res.ip}, tetapi gagal akses muse.ai (${res.errorMessage.ifBlank { "diblokir/no internet" }})"
+                                }
+                                else -> {
+                                    "Proxy gagal: ${res.errorMessage}"
+                                }
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 10.5.sp,
                             ),
-                            color = if (res.isSuccess) Color(0xFF065F46) else Color(0xFF991B1B),
+                            color = if (fullyReady) Color(0xFF065F46) else Color(0xFF991B1B),
                         )
                     }
                 }

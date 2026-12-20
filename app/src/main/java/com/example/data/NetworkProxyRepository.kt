@@ -15,15 +15,27 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.EOFException
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.ServerSocket
 import java.net.Socket
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
+import java.util.Base64
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class RegionProfile(
     val key: String,
@@ -128,14 +140,22 @@ data class ProxyServerProfile(
     val password: String = "",
     val protocol: ProxyProtocol = ProxyProtocol.HTTP,
 ) {
+    val cleanHost: String
+        get() = host.trim()
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .removePrefix("socks5://")
+            .removePrefix("socks4://")
+            .trimEnd('/')
+
     val port: Int? get() = portText.trim().toIntOrNull()?.takeIf { it in 1..65535 }
-    val isValid: Boolean get() = host.trim().isNotEmpty() && port != null
+    val isValid: Boolean get() = cleanHost.isNotEmpty() && port != null
 
     fun proxyRuleString(): String? {
-        val cleanHost = host.trim().removePrefix("http://").removePrefix("https://").removePrefix("socks5://").trimEnd('/')
+        val h = cleanHost
         val p = port ?: return null
-        if (cleanHost.isEmpty()) return null
-        return "${protocol.scheme}://$cleanHost:$p"
+        if (h.isEmpty()) return null
+        return "${protocol.scheme}://$h:$p"
     }
 }
 
@@ -204,6 +224,8 @@ data class IpCheckResult(
     val isp: String = "",
     val latencyMs: Long = 0L,
     val usedProxy: Boolean = false,
+    val museReachable: Boolean = false,
+    val googleReachable: Boolean = false,
     val errorMessage: String = "",
 )
 
@@ -218,7 +240,10 @@ data class PublicProxyCandidate(
     val verifiedCity: String = "",
     val verifiedTimeZone: String = "",
     val isp: String = "",
+    val museVerified: Boolean = false,
 ) {
+    val key: String get() = "$host:$port"
+
     val label: String
         get() = listOf(
             verifiedCity.takeIf { it.isNotBlank() },
@@ -245,11 +270,351 @@ data class AutoProxyScanResult(
     val bestNode: PublicProxyCandidate? get() = verifiedNodes.firstOrNull()
 }
 
+/**
+ * Lightweight local loopback HTTP/CONNECT proxy relay on 127.0.0.1.
+ * Translates Chromium WebView's standard HTTP CONNECT requests into upstream SOCKS5
+ * (RFC 1928 + RFC 1929 auth + local DNS fallback) or authenticated HTTP CONNECT tunnels.
+ * Eliminates Chromium WebView SOCKS5 remote-DNS failures and 407 proxy auth stalls.
+ */
+class LocalProxyRelay(private val upstream: ProxyServerProfile) {
+    private val running = AtomicBoolean(true)
+    private val serverSocket = ServerSocket(0, 64, InetAddress.getLoopbackAddress())
+    private val executor: ExecutorService = Executors.newCachedThreadPool()
+
+    val localPort: Int get() = serverSocket.localPort
+    val localProxyRule: String get() = "http://127.0.0.1:$localPort"
+
+    init {
+        executor.execute {
+            while (running.get() && !serverSocket.isClosed) {
+                try {
+                    val client = serverSocket.accept()
+                    executor.execute { handleClient(client) }
+                } catch (_: Exception) {
+                    if (!running.get()) break
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        runCatching { serverSocket.close() }
+        runCatching { executor.shutdownNow() }
+    }
+
+    private fun handleClient(client: Socket) {
+        var remote: Socket? = null
+        try {
+            client.soTimeout = 20_000
+            client.tcpNoDelay = true
+            val clientIn = BufferedInputStream(client.getInputStream())
+            val clientOut = client.getOutputStream()
+
+            val headerBlock = readHttpHeaderBlock(clientIn) ?: return
+            val lines = headerBlock.split("\r\n")
+            val requestLine = lines.firstOrNull()?.trim().orEmpty()
+            val parts = requestLine.split(' ')
+            if (parts.size < 2) return
+
+            val method = parts[0].uppercase(Locale.US)
+            val target = parts[1]
+
+            if (method == "CONNECT") {
+                val (dstHost, dstPort) = parseHostPort(target, defaultPort = 443) ?: return
+                remote = openUpstreamTunnel(dstHost, dstPort)
+                clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                clientOut.flush()
+                client.soTimeout = 0
+                remote.soTimeout = 0
+                pumpBidirectional(clientIn, clientOut, remote.getInputStream(), remote.getOutputStream())
+            } else {
+                // Absolute-URI HTTP request (e.g. GET http://example.com/path HTTP/1.1)
+                val uri = runCatching { java.net.URI(target) }.getOrNull()
+                val hostHeader = lines.firstOrNull { it.startsWith("Host:", ignoreCase = true) }
+                    ?.substringAfter(':')?.trim().orEmpty()
+                val hostPortRaw = uri?.authority?.takeIf { it.isNotBlank() } ?: hostHeader
+                val (dstHost, dstPort) = parseHostPort(hostPortRaw, defaultPort = 80) ?: return
+
+                if (upstream.protocol == ProxyProtocol.HTTP) {
+                    remote = connectUpstreamSocket(10_000)
+                    val remOut = remote.getOutputStream()
+                    val filteredLines = lines.filterNot {
+                        it.startsWith("Proxy-Connection:", ignoreCase = true) ||
+                            it.startsWith("Proxy-Authorization:", ignoreCase = true)
+                    }.toMutableList()
+                    if (upstream.username.isNotBlank()) {
+                        val token = Base64.getEncoder().encodeToString(
+                            "${upstream.username.trim()}:${upstream.password}".toByteArray(StandardCharsets.UTF_8),
+                        )
+                        filteredLines.add("Proxy-Authorization: Basic $token")
+                    }
+                    filteredLines.add("Connection: close")
+                    val rebuilt = filteredLines.joinToString("\r\n") + "\r\n\r\n"
+                    remOut.write(rebuilt.toByteArray(StandardCharsets.US_ASCII))
+                    remOut.flush()
+                    client.soTimeout = 0
+                    remote.soTimeout = 0
+                    pumpBidirectional(clientIn, clientOut, remote.getInputStream(), remOut)
+                } else {
+                    remote = openUpstreamTunnel(dstHost, dstPort)
+                    val remOut = remote.getOutputStream()
+                    val pathWithQuery = buildString {
+                        append(uri?.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
+                        uri?.rawQuery?.takeIf { it.isNotEmpty() }?.let { append("?").append(it) }
+                    }
+                    val ver = parts.getOrElse(2) { "HTTP/1.1" }
+                    val rebuiltHeaders = mutableListOf("$method $pathWithQuery $ver")
+                    lines.drop(1).forEach { line ->
+                        if (line.isNotBlank() && !line.startsWith("Proxy-Connection:", ignoreCase = true)) {
+                            rebuiltHeaders.add(line)
+                        }
+                    }
+                    remOut.write((rebuiltHeaders.joinToString("\r\n") + "\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+                    remOut.flush()
+                    client.soTimeout = 0
+                    remote.soTimeout = 0
+                    pumpBidirectional(clientIn, clientOut, remote.getInputStream(), remOut)
+                }
+            }
+        } catch (_: Exception) {
+            runCatching {
+                client.getOutputStream().write(
+                    "HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray(StandardCharsets.US_ASCII),
+                )
+            }
+        } finally {
+            runCatching { remote?.close() }
+            runCatching { client.close() }
+        }
+    }
+
+    private fun connectUpstreamSocket(timeoutMs: Int): Socket {
+        val upHost = upstream.cleanHost
+        val upPort = upstream.port ?: 8080
+        return Socket().apply {
+            tcpNoDelay = true
+            connect(InetSocketAddress(upHost, upPort), timeoutMs)
+            soTimeout = 15_000
+        }
+    }
+
+    private fun openUpstreamTunnel(dstHost: String, dstPort: Int): Socket {
+        return if (upstream.protocol == ProxyProtocol.SOCKS5) {
+            openSocks5Tunnel(dstHost, dstPort)
+        } else {
+            openHttpConnectTunnel(dstHost, dstPort)
+        }
+    }
+
+    private fun openHttpConnectTunnel(dstHost: String, dstPort: Int): Socket {
+        val sock = connectUpstreamSocket(10_000)
+        try {
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+            val sb = StringBuilder()
+            sb.append("CONNECT ").append(dstHost).append(":").append(dstPort).append(" HTTP/1.1\r\n")
+            sb.append("Host: ").append(dstHost).append(":").append(dstPort).append("\r\n")
+            if (upstream.username.isNotBlank()) {
+                val token = Base64.getEncoder().encodeToString(
+                    "${upstream.username.trim()}:${upstream.password}".toByteArray(StandardCharsets.UTF_8),
+                )
+                sb.append("Proxy-Authorization: Basic ").append(token).append("\r\n")
+            }
+            sb.append("\r\n")
+            out.write(sb.toString().toByteArray(StandardCharsets.US_ASCII))
+            out.flush()
+
+            val respHeaders = readHttpHeaderBlock(input) ?: throw EOFException("Empty CONNECT response")
+            val statusLine = respHeaders.lineSequence().firstOrNull().orEmpty()
+            val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+            if (code !in 200..299) {
+                throw IllegalStateException("Upstream proxy CONNECT failed: $statusLine")
+            }
+            return sock
+        } catch (e: Exception) {
+            runCatching { sock.close() }
+            throw e
+        }
+    }
+
+    private fun openSocks5Tunnel(dstHost: String, dstPort: Int): Socket {
+        val sock = connectUpstreamSocket(10_000)
+        try {
+            val out = sock.getOutputStream()
+            val input = sock.getInputStream()
+            val hasAuth = upstream.username.isNotBlank()
+
+            // Greeting: VER=5, NMETHODS, [NO_AUTH, USER_PASS]
+            if (hasAuth) {
+                out.write(byteArrayOf(0x05, 0x02, 0x00, 0x02))
+            } else {
+                out.write(byteArrayOf(0x05, 0x01, 0x00))
+            }
+            out.flush()
+
+            val greet = readExactly(input, 2)
+            if (greet[0] != 0x05.toByte()) throw IllegalStateException("Invalid SOCKS5 version")
+            when (greet[1].toInt() and 0xFF) {
+                0x00 -> Unit // No auth
+                0x02 -> {
+                    val userBytes = upstream.username.trim().toByteArray(StandardCharsets.UTF_8)
+                    val passBytes = upstream.password.toByteArray(StandardCharsets.UTF_8)
+                    val authPacket = ByteArray(3 + userBytes.size + passBytes.size)
+                    authPacket[0] = 0x01
+                    authPacket[1] = userBytes.size.toByte()
+                    System.arraycopy(userBytes, 0, authPacket, 2, userBytes.size)
+                    authPacket[2 + userBytes.size] = passBytes.size.toByte()
+                    System.arraycopy(passBytes, 0, authPacket, 3 + userBytes.size, passBytes.size)
+                    out.write(authPacket)
+                    out.flush()
+                    val authResp = readExactly(input, 2)
+                    if (authResp[1] != 0x00.toByte()) throw IllegalStateException("SOCKS5 auth rejected")
+                }
+                else -> throw IllegalStateException("Unsupported SOCKS5 auth method")
+            }
+
+            // CONNECT request: try domain (0x03), or IPv4 (0x01) if literal IPv4
+            val ipv4 = runCatching {
+                val addr = InetAddress.getByName(dstHost)
+                if (dstHost.all { it.isDigit() || it == '.' } && addr is Inet4Address) addr.address else null
+            }.getOrNull()
+
+            val reqPacket = if (ipv4 != null) {
+                byteArrayOf(
+                    0x05, 0x01, 0x00, 0x01,
+                    ipv4[0], ipv4[1], ipv4[2], ipv4[3],
+                    ((dstPort shr 8) and 0xFF).toByte(),
+                    (dstPort and 0xFF).toByte(),
+                )
+            } else {
+                val hostBytes = dstHost.toByteArray(StandardCharsets.US_ASCII)
+                ByteArray(7 + hostBytes.size).apply {
+                    this[0] = 0x05
+                    this[1] = 0x01
+                    this[2] = 0x00
+                    this[3] = 0x03
+                    this[4] = hostBytes.size.toByte()
+                    System.arraycopy(hostBytes, 0, this, 5, hostBytes.size)
+                    this[5 + hostBytes.size] = ((dstPort shr 8) and 0xFF).toByte()
+                    this[6 + hostBytes.size] = (dstPort and 0xFF).toByte()
+                }
+            }
+            out.write(reqPacket)
+            out.flush()
+
+            val replyHead = readExactly(input, 4)
+            if (replyHead[1] != 0x00.toByte()) {
+                throw IllegalStateException("SOCKS5 CONNECT rejected code=${replyHead[1].toInt() and 0xFF}")
+            }
+            when (replyHead[3].toInt() and 0xFF) {
+                0x01 -> readExactly(input, 4 + 2)
+                0x04 -> readExactly(input, 16 + 2)
+                0x03 -> {
+                    val len = input.read()
+                    if (len < 0) throw EOFException()
+                    readExactly(input, len + 2)
+                }
+                else -> throw IllegalStateException("Unknown SOCKS5 ATYP")
+            }
+            return sock
+        } catch (e: Exception) {
+            runCatching { sock.close() }
+            throw e
+        }
+    }
+
+    private fun readExactly(input: InputStream, count: Int): ByteArray {
+        val buf = ByteArray(count)
+        var off = 0
+        while (off < count) {
+            val n = input.read(buf, off, count - off)
+            if (n < 0) throw EOFException("Unexpected EOF")
+            off += n
+        }
+        return buf
+    }
+
+    private fun readHttpHeaderBlock(input: BufferedInputStream): String? {
+        val bytes = ArrayList<Byte>(512)
+        var state = 0
+        while (bytes.size < 16384) {
+            val b = input.read()
+            if (b == -1) return null
+            bytes.add(b.toByte())
+            state = when (state) {
+                0 -> if (b == '\r'.code) 1 else 0
+                1 -> if (b == '\n'.code) 2 else if (b == '\r'.code) 1 else 0
+                2 -> if (b == '\r'.code) 3 else 0
+                3 -> if (b == '\n'.code) {
+                    val arr = bytes.toByteArray()
+                    return String(arr, 0, arr.size - 4, StandardCharsets.US_ASCII)
+                } else if (b == '\r'.code) 1 else 0
+                else -> 0
+            }
+        }
+        return null
+    }
+
+    private fun parseHostPort(raw: String, defaultPort: Int): Pair<String, Int>? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return if (trimmed.startsWith('[')) {
+            val endBracket = trimmed.indexOf(']')
+            if (endBracket <= 0) return null
+            val host = trimmed.substring(1, endBracket)
+            val portPart = trimmed.substring(endBracket + 1).removePrefix(":")
+            host to (portPart.toIntOrNull() ?: defaultPort)
+        } else {
+            val idx = trimmed.lastIndexOf(':')
+            if (idx > 0) {
+                val host = trimmed.substring(0, idx)
+                val port = trimmed.substring(idx + 1).toIntOrNull() ?: defaultPort
+                host to port
+            } else {
+                trimmed to defaultPort
+            }
+        }
+    }
+
+    private fun pumpBidirectional(
+        in1: InputStream,
+        out1: OutputStream,
+        in2: InputStream,
+        out2: OutputStream,
+    ) {
+        val f = executor.submit { copyLoop(in1, out2) }
+        copyLoop(in2, out1)
+        runCatching { f.get(3, TimeUnit.SECONDS) }
+    }
+
+    private fun copyLoop(input: InputStream, output: OutputStream) {
+        val buf = ByteArray(16384)
+        try {
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                output.write(buf, 0, n)
+                output.flush()
+            }
+        } catch (_: Exception) {
+        } finally {
+            runCatching { output.flush() }
+        }
+    }
+}
+
 object NetworkProxyRepository {
     private const val CONFIG_FILE_NAME = "network_proxy_config.json"
+    private const val VERIFIED_NODES_FILE_NAME = "verified_proxy_nodes.json"
+    private const val BROWSER_UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private fun configFile(context: Context): File =
         File(context.applicationContext.filesDir, CONFIG_FILE_NAME)
+
+    private fun verifiedNodesFile(context: Context): File =
+        File(context.applicationContext.filesDir, VERIFIED_NODES_FILE_NAME)
 
     fun load(context: Context): NetworkProxyConfig = runCatching {
         val file = configFile(context)
@@ -328,6 +693,65 @@ object NetworkProxyRepository {
         }
     }
 
+    fun loadVerifiedNodes(context: Context): List<PublicProxyCandidate> = runCatching {
+        val file = verifiedNodesFile(context)
+        if (!file.exists()) return@runCatching emptyList()
+        val arr = JSONArray(file.readText())
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val host = obj.optString("host", "").trim()
+                val port = obj.optInt("port", -1)
+                if (host.isEmpty() || port !in 1..65535) continue
+                add(
+                    PublicProxyCandidate(
+                        host = host,
+                        port = port,
+                        countryCode = obj.optString("countryCode", "US"),
+                        protocol = ProxyProtocol.fromName(obj.optString("protocol", ProxyProtocol.HTTP.name)),
+                        source = obj.optString("source", "Auto"),
+                        latencyMs = obj.optLong("latencyMs", 0L),
+                        verifiedIp = obj.optString("verifiedIp", ""),
+                        verifiedCity = obj.optString("verifiedCity", ""),
+                        verifiedTimeZone = obj.optString("verifiedTimeZone", ""),
+                        isp = obj.optString("isp", ""),
+                        museVerified = obj.optBoolean("museVerified", true),
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveVerifiedNodes(context: Context, nodes: List<PublicProxyCandidate>) {
+        runCatching {
+            val arr = JSONArray()
+            nodes.take(15).forEach { node ->
+                arr.put(
+                    JSONObject().apply {
+                        put("host", node.host)
+                        put("port", node.port)
+                        put("countryCode", node.countryCode)
+                        put("protocol", node.protocol.name)
+                        put("source", node.source)
+                        put("latencyMs", node.latencyMs)
+                        put("verifiedIp", node.verifiedIp)
+                        put("verifiedCity", node.verifiedCity)
+                        put("verifiedTimeZone", node.verifiedTimeZone)
+                        put("isp", node.isp)
+                        put("museVerified", node.museVerified)
+                    },
+                )
+            }
+            val file = verifiedNodesFile(context)
+            val tmp = File(file.parentFile, "$VERIFIED_NODES_FILE_NAME.tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(file)) {
+                file.writeText(arr.toString())
+                tmp.delete()
+            }
+        }
+    }
+
     fun isDeviceVpnActive(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return@runCatching false
@@ -336,56 +760,120 @@ object NetworkProxyRepository {
         caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }.getOrDefault(false)
 
+    /**
+     * Checks public exit IP/location AND verifies actual end-to-end internet connectivity
+     * to https://muse.ai/ and Google login endpoints through the exact configured proxy.
+     * Note: If SOCKS5 or HTTP auth is used, probes through LocalProxyRelay identically to WebView!
+     */
     suspend fun checkPublicIp(proxyProfile: ProxyServerProfile? = null): IpCheckResult =
         withContext(Dispatchers.IO) {
             val useProxy = proxyProfile != null && proxyProfile.isValid
-            val client = buildClient(if (useProxy) proxyProfile else null)
-            val start = System.currentTimeMillis()
+            var relay: LocalProxyRelay? = null
             try {
-                val req = Request.Builder()
-                    .url("https://ipwho.is/")
-                    .header("Accept", "application/json")
-                    .header("User-Agent", "MusengNetworkCheck/1.0")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                    if (!resp.isSuccessful) {
-                        return@withContext IpCheckResult(
-                            isSuccess = false,
-                            latencyMs = latency,
-                            usedProxy = useProxy,
-                            errorMessage = "HTTP ${resp.code} saat mengecek IP.",
-                        )
+                val client = if (useProxy && proxyProfile != null) {
+                    if (proxyProfile.protocol == ProxyProtocol.SOCKS5 || proxyProfile.username.isNotBlank()) {
+                        relay = LocalProxyRelay(proxyProfile)
+                        buildLocalRelayClient(relay.localPort, timeoutSec = 10L)
+                    } else {
+                        buildClient(proxyProfile)
                     }
-                    val body = resp.body?.string().orEmpty()
-                    val json = JSONObject(body)
-                    if (json.has("success") && !json.optBoolean("success", true)) {
-                        return@withContext fallbackCloudflareTrace(client, start, useProxy)
-                    }
-                    val tzObj = json.optJSONObject("timezone")
-                    val connObj = json.optJSONObject("connection")
-                    IpCheckResult(
-                        isSuccess = true,
-                        ip = json.optString("ip", ""),
-                        country = json.optString("country", ""),
-                        countryCode = json.optString("country_code", ""),
-                        city = json.optString("city", ""),
-                        timeZone = tzObj?.optString("id", "").orEmpty(),
-                        isp = connObj?.optString("isp", "").orEmpty(),
-                        latencyMs = latency,
-                        usedProxy = useProxy,
-                    )
+                } else {
+                    buildClient(null)
                 }
-            } catch (e: Exception) {
-                return@withContext fallbackCloudflareTrace(client, start, useProxy)
+
+                val ipBase = fetchIpMetadata(client, useProxy)
+                if (!ipBase.isSuccess) {
+                    return@withContext ipBase
+                }
+
+                val museOk = probeEndpoint(client, "https://muse.ai/", requireHtmlBody = true)
+                val googleOk = probeEndpoint(client, "https://www.google.com/generate_204", requireHtmlBody = false) ||
+                    probeEndpoint(client, "https://accounts.google.com/", requireHtmlBody = false)
+
+                ipBase.copy(
+                    museReachable = museOk,
+                    googleReachable = googleOk,
+                    errorMessage = if (!museOk) {
+                        "Proxy hanya tembus cek IP, namun tidak ada internet/diblokir ke muse.ai. Ganti server lain!"
+                    } else {
+                        ""
+                    },
+                )
+            } finally {
+                relay?.stop()
             }
         }
+
+    private fun fetchIpMetadata(client: OkHttpClient, useProxy: Boolean): IpCheckResult {
+        val start = System.currentTimeMillis()
+        try {
+            val req = Request.Builder()
+                .url("https://ipwho.is/")
+                .header("Accept", "application/json")
+                .header("User-Agent", "MusengNetworkCheck/1.0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                if (!resp.isSuccessful) {
+                    return fallbackCloudflareTrace(client, start, useProxy)
+                }
+                val body = resp.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (json.has("success") && !json.optBoolean("success", true)) {
+                    return fallbackCloudflareTrace(client, start, useProxy)
+                }
+                val tzObj = json.optJSONObject("timezone")
+                val connObj = json.optJSONObject("connection")
+                return IpCheckResult(
+                    isSuccess = true,
+                    ip = json.optString("ip", ""),
+                    country = json.optString("country", ""),
+                    countryCode = json.optString("country_code", ""),
+                    city = json.optString("city", ""),
+                    timeZone = tzObj?.optString("id", "").orEmpty(),
+                    isp = connObj?.optString("isp", "").orEmpty(),
+                    latencyMs = latency,
+                    usedProxy = useProxy,
+                )
+            }
+        } catch (_: Exception) {
+            return fallbackCloudflareTrace(client, start, useProxy)
+        }
+    }
+
+    private fun probeEndpoint(
+        client: OkHttpClient,
+        url: String,
+        requireHtmlBody: Boolean,
+    ): Boolean = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", BROWSER_UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val code = resp.code
+            if (code !in 200..399) return@use false
+            if (!requireHtmlBody) return@use true
+            val snippet = resp.body?.charStream()?.let { reader ->
+                val buf = CharArray(1024)
+                val n = reader.read(buf)
+                if (n > 0) String(buf, 0, n) else ""
+            }.orEmpty()
+            // Reject captive/proxy error pages disguised as 200 OK
+            val low = snippet.lowercase(Locale.US)
+            val looksLikeProxyBlock = low.contains("proxy error") ||
+                low.contains("access denied") && low.contains("squid") ||
+                low.contains("err_tunnel")
+            snippet.isNotBlank() && !looksLikeProxyBlock
+        }
+    }.getOrDefault(false)
 
     private fun fallbackCloudflareTrace(client: OkHttpClient, startMs: Long, usedProxy: Boolean): IpCheckResult =
         try {
             val req = Request.Builder()
                 .url("https://www.cloudflare.com/cdn-cgi/trace")
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                .header("User-Agent", BROWSER_UA)
                 .build()
             client.newCall(req).execute().use { resp ->
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
@@ -464,14 +952,16 @@ object NetworkProxyRepository {
     }
 
     /**
-     * Fetches fresh live public HTTP & SOCKS5 proxy servers for SG or US from 4 independent sources
-     * (ProxyScrape v4 JSON, Proxifly jsDelivr CDN, Proxifly GitHub Raw, GeoNode), performs a super-fast
-     * Stage-1 TCP reachability filter, then Stage-2 real HTTPS verification via Cloudflare trace
-     * (zero rate-limit, confirms HTTPS CONNECT works and verifies actual exit country).
+     * Fetches live public HTTP/HTTPS & SOCKS5 proxies for SG or US from 4 independent sources,
+     * filters with a fast TCP probe, then performs strict Stage-2 END-TO-END verification:
+     * 1. Cloudflare trace (confirms exit IP & country matches SG/US)
+     * 2. Real HTTPS GET to https://muse.ai/ (confirms Muse AI actually loads!)
+     * 3. Real HTTPS GET to https://www.google.com/generate_204 (confirms Google Login/internet works!)
      */
     suspend fun fetchAndVerifyBestProxy(
         targetCountry: String,
-        maxCandidatesToTest: Int = 90,
+        excludeKeys: Set<String> = emptySet(),
+        maxCandidatesToTest: Int = 140,
         onProgress: (String) -> Unit = {},
     ): AutoProxyScanResult = withContext(Dispatchers.IO) {
         val cc = targetCountry.uppercase(Locale.US).let { if (it == "SG") "SG" else "US" }
@@ -488,20 +978,29 @@ object NetworkProxyRepository {
             )
         }
 
-        // Prioritize HTTP/HTTPS proxies over SOCKS5 for broadest Android WebView compatibility
         val deduped = rawCandidates
+            .filterNot { it.key in excludeKeys }
             .distinctBy { "${it.host}:${it.port}:${it.protocol.name}" }
             .sortedBy { if (it.protocol == ProxyProtocol.HTTP) 0 else 1 }
             .take(maxCandidatesToTest)
 
-        // Stage 1: ultra-fast parallel TCP port reachability probe (~1.7s max)
-        onProgress("Cek koneksi cepat ${deduped.size} node $countryLabel...")
-        val tcpSemaphore = Semaphore(16)
+        if (deduped.isEmpty()) {
+            return@withContext AutoProxyScanResult(
+                targetCountry = cc,
+                verifiedNodes = emptyList(),
+                testedCount = 0,
+                errorMessage = "Belum ada kandidat server $countryLabel baru. Coba scan lagi sebentar lagi.",
+            )
+        }
+
+        // Stage 1: ultra-fast parallel TCP port reachability probe
+        onProgress("Tes ping cepat ${deduped.size} node $countryLabel...")
+        val tcpSemaphore = Semaphore(18)
         val reachable = coroutineScope {
             deduped.map { candidate ->
                 async {
                     tcpSemaphore.withPermit {
-                        val ms = quickTcpPing(candidate.host, candidate.port, timeoutMs = 1700)
+                        val ms = quickTcpPing(candidate.host, candidate.port, timeoutMs = 1600)
                         if (ms > 0L) candidate.copy(latencyMs = ms) else null
                     }
                 }
@@ -516,19 +1015,19 @@ object NetworkProxyRepository {
                 targetCountry = cc,
                 verifiedNodes = emptyList(),
                 testedCount = deduped.size,
-                errorMessage = "Dari ${deduped.size} server $countryLabel, tidak ada port yang merespons. Ketuk coba lagi untuk ambil daftar terbaru.",
+                errorMessage = "Dari ${deduped.size} server $countryLabel, tidak ada port yang merespons. Ketuk lagi untuk scan daftar baru.",
             )
         }
 
-        // Stage 2: real HTTPS tunnel check through Cloudflare trace (tiny payload, zero rate limit)
-        val httpsPool = reachable.take(36)
-        onProgress("${reachable.size} node hidup • Verifikasi HTTPS $countryLabel...")
-        val httpsSemaphore = Semaphore(8)
+        // Stage 2: strict end-to-end tunnel verification (Cloudflare IP + https://muse.ai/ + Google 204)
+        val httpsPool = reachable.take(48)
+        onProgress("${reachable.size} node hidup • Uji akses Muse AI & Google ($countryLabel)...")
+        val httpsSemaphore = Semaphore(10)
         val verified = coroutineScope {
             httpsPool.map { candidate ->
                 async {
                     httpsSemaphore.withPermit {
-                        verifyProxyViaCloudflare(candidate, cc)
+                        verifyProxyEndToEnd(candidate, cc)
                     }
                 }
             }.awaitAll().filterNotNull().sortedWith(
@@ -542,7 +1041,7 @@ object NetworkProxyRepository {
                 targetCountry = cc,
                 verifiedNodes = emptyList(),
                 testedCount = httpsPool.size,
-                errorMessage = "${reachable.size} node merespons TCP, namun belum ada yang lolos tunnel HTTPS $countryLabel saat ini. Ketuk lagi untuk scan ulang.",
+                errorMessage = "${reachable.size} node merespons ping, namun tidak ada yang bisa membuka muse.ai & Google Login saat ini. Coba negara lain ($countryLabel <-> ${if (cc == "SG") "US" else "SG"}) atau pakai proxy pribadi.",
             )
         } else {
             AutoProxyScanResult(
@@ -570,12 +1069,11 @@ object NetworkProxyRepository {
             .connectTimeout(7, TimeUnit.SECONDS)
             .readTimeout(9, TimeUnit.SECONDS)
             .build()
-        val browserUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         val proxyScrapeV4 = async(Dispatchers.IO) {
             runCatching {
                 val url = "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&format=json&country=$ccLow"
-                val req = Request.Builder().url(url).header("User-Agent", browserUa).build()
+                val req = Request.Builder().url(url).header("User-Agent", BROWSER_UA).build()
                 directClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList<PublicProxyCandidate>()
                     val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("proxies") ?: return@use emptyList()
@@ -614,7 +1112,7 @@ object NetworkProxyRepository {
         val proxiflyCdn = async(Dispatchers.IO) {
             fetchProxiflyList(
                 directClient,
-                browserUa,
+                BROWSER_UA,
                 "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/$cc/data.json",
                 cc,
                 "Proxifly",
@@ -624,7 +1122,7 @@ object NetworkProxyRepository {
         val proxiflyRaw = async(Dispatchers.IO) {
             fetchProxiflyList(
                 directClient,
-                browserUa,
+                BROWSER_UA,
                 "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/countries/$cc/data.json",
                 cc,
                 "GitHub",
@@ -633,8 +1131,8 @@ object NetworkProxyRepository {
 
         val geoNode = async(Dispatchers.IO) {
             runCatching {
-                val url = "https://proxylist.geonode.com/api/proxy-list?limit=40&page=1&sort_by=lastChecked&sort_type=desc&country=$cc&protocols=http%2Chttps%2Csocks5"
-                val req = Request.Builder().url(url).header("User-Agent", browserUa).build()
+                val url = "https://proxylist.geonode.com/api/proxy-list?limit=60&page=1&sort_by=lastChecked&sort_type=desc&country=$cc&protocols=http%2Chttps%2Csocks5"
+                val req = Request.Builder().url(url).header("User-Agent", BROWSER_UA).build()
                 directClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList<PublicProxyCandidate>()
                     val data = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: return@use emptyList()
@@ -710,50 +1208,82 @@ object NetworkProxyRepository {
         }
     }.getOrDefault(emptyList())
 
-    private fun verifyProxyViaCloudflare(candidate: PublicProxyCandidate, expectedCountry: String): PublicProxyCandidate? {
+    /**
+     * Strict 3-step verification through the exact same relay/proxy stack used by WebView:
+     * 1) Cloudflare trace confirms HTTPS CONNECT & exit country matches expectedCountry.
+     * 2) Google 204 confirms real internet + Google OAuth routing works.
+     * 3) https://muse.ai/ confirms Muse AI actually loads over HTTPS without timeout or proxy block.
+     */
+    private fun verifyProxyEndToEnd(candidate: PublicProxyCandidate, expectedCountry: String): PublicProxyCandidate? {
+        var relay: LocalProxyRelay? = null
         return runCatching {
-            val proxyType = if (candidate.protocol == ProxyProtocol.SOCKS5) Proxy.Type.SOCKS else Proxy.Type.HTTP
-            val client = OkHttpClient.Builder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(6, TimeUnit.SECONDS)
-                .writeTimeout(5, TimeUnit.SECONDS)
-                .proxy(Proxy(proxyType, InetSocketAddress(candidate.host, candidate.port)))
-                .build()
-            val start = System.currentTimeMillis()
-            val req = Request.Builder()
-                .url("https://www.cloudflare.com/cdn-cgi/trace")
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                val trace = parseCloudflareTrace(resp.body?.string().orEmpty())
-                val ip = trace["ip"].orEmpty().trim()
-                val cc = trace["loc"].orEmpty().uppercase(Locale.US).trim()
-                if (ip.isEmpty()) return@use null
-                if (cc.isNotEmpty() && cc != expectedCountry) return@use null
-                val defaultTz = regionForVerifiedNode(cc.ifBlank { expectedCountry }, candidate.verifiedTimeZone).defaultTimeZoneId
-                candidate.copy(
-                    countryCode = cc.ifBlank { expectedCountry },
-                    latencyMs = latency,
-                    verifiedIp = ip,
-                    verifiedTimeZone = candidate.verifiedTimeZone.ifBlank { defaultTz },
-                )
+            val client = if (candidate.protocol == ProxyProtocol.SOCKS5) {
+                relay = LocalProxyRelay(candidate.toServerProfile(expectedCountry))
+                buildLocalRelayClient(relay.localPort, timeoutSec = 6L)
+            } else {
+                OkHttpClient.Builder()
+                    .connectTimeout(5, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
+                    .writeTimeout(5, TimeUnit.SECONDS)
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(candidate.host, candidate.port)))
+                    .build()
             }
+
+            // Step 1: Verify exit IP & country via Cloudflare trace
+            val traceReq = Request.Builder()
+                .url("https://www.cloudflare.com/cdn-cgi/trace")
+                .header("User-Agent", BROWSER_UA)
+                .build()
+            var exitIp = ""
+            var exitCountry = ""
+            client.newCall(traceReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val trace = parseCloudflareTrace(resp.body?.string().orEmpty())
+                exitIp = trace["ip"].orEmpty().trim()
+                exitCountry = trace["loc"].orEmpty().uppercase(Locale.US).trim()
+            }
+            if (exitIp.isEmpty()) return@runCatching null
+            if (exitCountry.isNotEmpty() && exitCountry != expectedCountry) return@runCatching null
+
+            // Step 2: Verify general internet + Google reachability (for Google OAuth login)
+            val googleOk = probeEndpoint(client, "https://www.google.com/generate_204", requireHtmlBody = false) ||
+                probeEndpoint(client, "https://accounts.google.com/", requireHtmlBody = false)
+            if (!googleOk) return@runCatching null
+
+            // Step 3: Verify https://muse.ai/ actually loads over HTTPS through this proxy
+            val museStart = System.currentTimeMillis()
+            val museOk = probeEndpoint(client, "https://muse.ai/", requireHtmlBody = true)
+            if (!museOk) return@runCatching null
+            val museLatency = (System.currentTimeMillis() - museStart).coerceAtLeast(1L)
+
+            val defaultTz = regionForVerifiedNode(exitCountry.ifBlank { expectedCountry }, candidate.verifiedTimeZone).defaultTimeZoneId
+            candidate.copy(
+                countryCode = exitCountry.ifBlank { expectedCountry },
+                latencyMs = museLatency,
+                verifiedIp = exitIp,
+                verifiedTimeZone = candidate.verifiedTimeZone.ifBlank { defaultTz },
+                museVerified = true,
+            )
+        }.also {
+            relay?.stop()
         }.getOrNull()
     }
 
+    private fun buildLocalRelayClient(localPort: Int, timeoutSec: Long): OkHttpClient =
+        OkHttpClient.Builder()
+            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
+            .readTimeout(timeoutSec + 2L, TimeUnit.SECONDS)
+            .writeTimeout(timeoutSec, TimeUnit.SECONDS)
+            .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", localPort)))
+            .build()
+
     private fun buildClient(proxyProfile: ProxyServerProfile?): OkHttpClient {
         val builder = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(9, TimeUnit.SECONDS)
+            .readTimeout(11, TimeUnit.SECONDS)
+            .writeTimeout(9, TimeUnit.SECONDS)
         if (proxyProfile != null && proxyProfile.isValid) {
-            val cleanHost = proxyProfile.host.trim()
-                .removePrefix("http://")
-                .removePrefix("https://")
-                .removePrefix("socks5://")
-                .trimEnd('/')
+            val cleanHost = proxyProfile.cleanHost
             val port = proxyProfile.port ?: 8080
             val proxyType = if (proxyProfile.protocol == ProxyProtocol.SOCKS5) Proxy.Type.SOCKS else Proxy.Type.HTTP
             builder.proxy(Proxy(proxyType, InetSocketAddress(cleanHost, port)))

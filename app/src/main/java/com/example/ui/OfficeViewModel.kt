@@ -263,6 +263,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val lastNewsMs = NewsRepository.lastUpdatedAtMs(application)
         val loadedChats = ChatPrefsRepository.loadAll(application)
         val netConfig = NetworkProxyRepository.load(application)
+        val cachedVerifiedNodes = NetworkProxyRepository.loadVerifiedNodes(application)
         val vpnActive = NetworkProxyRepository.isDeviceVpnActive(application)
         val savedFps = application
             .getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
@@ -278,6 +279,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 lastNewsUpdatedAtMs = lastNewsMs,
                 chatMessagesBySlot = loadedChats,
                 networkConfig = netConfig,
+                verifiedProxyNodes = cachedVerifiedNodes,
                 isVpnConnected = vpnActive,
                 targetFps = savedFps,
                 activeLofiTrackId = initialTrack.id,
@@ -1385,6 +1387,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             } else {
+                NetworkProxyRepository.saveVerifiedNodes(getApplication(), scan.verifiedNodes)
                 _uiState.update {
                     it.copy(
                         isAutoScanningProxy = false,
@@ -1429,8 +1432,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             isp = node.isp,
             latencyMs = node.latencyMs,
             usedProxy = true,
+            museReachable = node.museVerified,
+            googleReachable = node.museVerified,
         )
-        val msg = "Terhubung otomatis ke ${targetRegion.label} (${node.latencyMs} ms) + Lock TZ!"
+        val msg = "Terhubung ke ${targetRegion.label} (${node.latencyMs} ms) • Siap Muse AI!"
         _uiState.update {
             it.copy(
                 networkConfig = reloaded,

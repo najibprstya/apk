@@ -100,17 +100,24 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.data.AccountSlot
+import com.example.data.LocalProxyRelay
 import com.example.data.NetworkProxyConfig
 import com.example.data.NetworkProxyRepository
+import com.example.data.ProxyProtocol
+import com.example.data.PublicProxyCandidate
 import com.example.data.RegionProfile
 import com.example.data.SlotPrefsRepository
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.IndigoPrimary
 import com.example.ui.theme.MusengTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var webView: WebView? = null
+    private var popupWebView by mutableStateOf<WebView?>(null)
+    private var localProxyRelay: LocalProxyRelay? = null
     private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingPermRequest: PermissionRequest? = null
     private var loadProgress by mutableIntStateOf(0)
@@ -126,7 +133,9 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var networkConfig by mutableStateOf(NetworkProxyConfig())
     private var pendingPrompt: String? = null
     private var isVpnActive by mutableStateOf(false)
-    private var autoFailoverAttempted = false
+    private var isFailoverScanning by mutableStateOf(false)
+    private var failoverAttempts = 0
+    private val triedNodeKeys = mutableSetOf<String>()
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -205,6 +214,11 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    val popup = popupWebView
+                    if (popup != null) {
+                        if (popup.canGoBack()) popup.goBack() else dismissPopupWebView()
+                        return
+                    }
                     val wv = webView
                     if (wv != null && wv.canGoBack()) {
                         wv.goBack()
@@ -423,11 +437,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                         onClick = {
                                             loadErrorMsg = null
                                             isPageLoading = true
-                                            val target = if (currentUrl.contains("muse.ai/login", ignoreCase = true)) {
-                                                MUSE_HOME_URL
-                                            } else {
-                                                currentUrl.ifBlank { startUrl }
-                                            }
+                                            val target = currentUrl.ifBlank { startUrl }
                                             webView?.loadUrl(target)
                                         },
                                         modifier = Modifier.testTag("slot_reload_button"),
@@ -637,6 +647,8 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 override fun onPageFinished(view: WebView?, url: String?) {
                                                     isPageLoading = false
                                                     if (!url.isNullOrBlank()) currentUrl = url
+                                                    failoverAttempts = 0
+                                                    CookieManager.getInstance().flush()
                                                     if (tzScript.isNotEmpty()) {
                                                         view?.evaluateJavascript(tzScript, null)
                                                     }
@@ -683,43 +695,20 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                                 errDesc.contains("CONNECTION_REFUSED", true) ||
                                                                 errDesc.contains("CONNECTION_RESET", true) ||
                                                                 errDesc.contains("TUNNEL", true) ||
-                                                                error?.errorCode in listOf(-2, -6, -8, -11))
-                                                        if (isProxyLikeError && networkConfig.isAutoProxyActive && networkConfig.autoFailoverEnabled && !autoFailoverAttempted) {
-                                                            autoFailoverAttempted = true
-                                                            val cc = if (networkConfig.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US"
-                                                            Toast.makeText(
-                                                                this@BaseSlotActivity,
-                                                                "Proxy lambat/putus, mencari server $cc baru...",
-                                                                Toast.LENGTH_SHORT,
-                                                            ).show()
-                                                            lifecycleScope.launch {
-                                                                val scan = NetworkProxyRepository.fetchAndVerifyBestProxy(cc)
-                                                                val best = scan.bestNode
-                                                                if (best != null) {
-                                                                    val targetRegion = NetworkProxyRepository.regionForVerifiedNode(best.countryCode, best.verifiedTimeZone)
-                                                                    val updatedProfiles = networkConfig.profiles.toMutableMap().apply {
-                                                                        put(targetRegion.key, best.toServerProfile(targetRegion.key))
-                                                                    }
-                                                                    val nextCfg = networkConfig.copy(
-                                                                        selectedRegion = targetRegion,
-                                                                        lockTimeZone = true,
-                                                                        proxyEnabled = true,
-                                                                        isAutoProxyActive = true,
-                                                                        lastAutoNodeLabel = best.label,
-                                                                        profiles = updatedProfiles,
-                                                                    )
-                                                                    NetworkProxyRepository.save(this@BaseSlotActivity, nextCfg)
-                                                                    networkConfig = NetworkProxyRepository.load(this@BaseSlotActivity)
-                                                                    loadErrorMsg = null
-                                                                    isPageLoading = true
-                                                                    applyWebViewProxy(networkConfig) {
-                                                                        view?.loadUrl(normalizeMuseUrl(currentUrl.ifBlank { startUrl }))
-                                                                    }
-                                                                } else {
-                                                                    isPageLoading = false
-                                                                    loadErrorMsg = errDesc.ifBlank { "Proxy gagal merespons (${error?.errorCode ?: -1})" }
-                                                                }
-                                                            }
+                                                                errDesc.contains("INTERNET_DISCONNECTED", true) ||
+                                                                errDesc.contains("EMPTY_RESPONSE", true) ||
+                                                                error?.errorCode in listOf(-2, -6, -7, -8, -11, -15))
+                                                        if (isProxyLikeError &&
+                                                            networkConfig.isAutoProxyActive &&
+                                                            networkConfig.autoFailoverEnabled &&
+                                                            failoverAttempts < 3
+                                                        ) {
+                                                            failoverAttempts++
+                                                            tryFailoverToHealthyNode(
+                                                                view = view,
+                                                                targetUrl = normalizeMuseUrl(currentUrl.ifBlank { startUrl }),
+                                                                fallbackError = errDesc.ifBlank { "Proxy tidak ada koneksi internet (${error?.errorCode ?: -1})" },
+                                                            )
                                                         } else {
                                                             isPageLoading = false
                                                             loadErrorMsg = errDesc
@@ -745,11 +734,6 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     val uri = request?.url ?: return false
                                                     val scheme = uri.scheme?.lowercase().orEmpty()
                                                     if (scheme == "http" || scheme == "https") {
-                                                        val s = uri.toString()
-                                                        if (s.trimEnd('/').equals("https://muse.ai/login", ignoreCase = true)) {
-                                                            view?.loadUrl(MUSE_HOME_URL)
-                                                            return true
-                                                        }
                                                         return false
                                                     }
                                                     return runCatching {
@@ -770,23 +754,11 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     isUserGesture: Boolean,
                                                     resultMsg: Message?,
                                                 ): Boolean {
-                                                    val targetWebView = view ?: return false
-                                                    val tempWebView = WebView(targetWebView.context)
-                                                    tempWebView.webViewClient = object : WebViewClient() {
-                                                        override fun shouldOverrideUrlLoading(
-                                                            v: WebView?,
-                                                            req: WebResourceRequest?,
-                                                        ): Boolean {
-                                                            val popupUrl = req?.url?.toString()
-                                                            if (!popupUrl.isNullOrBlank()) {
-                                                                targetWebView.loadUrl(normalizeMuseUrl(popupUrl))
-                                                            }
-                                                            tempWebView.destroy()
-                                                            return true
-                                                        }
-                                                    }
                                                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                                                    transport.webView = tempWebView
+                                                    val popup = createPopupWebView(tzScript)
+                                                    dismissPopupWebView()
+                                                    popupWebView = popup
+                                                    transport.webView = popup
                                                     resultMsg.sendToTarget()
                                                     return true
                                                 }
@@ -871,7 +843,57 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                     },
                                 )
 
-                                if (isPageLoading && loadProgress < 80 && loadErrorMsg == null) {
+                                popupWebView?.let { activePopup ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(8.dp),
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(Color(0xFFF8FAFC))
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Autentikasi / Login Akun",
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                    ),
+                                                    color = Color(0xFF0F172A),
+                                                )
+                                                IconButton(
+                                                    onClick = { dismissPopupWebView() },
+                                                    modifier = Modifier.testTag("close_oauth_popup_button"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Tutup jendela login",
+                                                        tint = Color(0xFF334155),
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                            HorizontalDivider(color = Color(0xFFE2E8F0))
+                                            AndroidView(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxWidth(),
+                                                factory = { activePopup },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if ((isPageLoading && loadProgress < 80 && loadErrorMsg == null) || isFailoverScanning) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = Color(0xF5FFFFFF),
@@ -889,7 +911,11 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 modifier = Modifier.size(16.dp),
                                             )
                                             Text(
-                                                text = "Memuat Muse AI (${loadProgress.coerceIn(5, 99)}%)...",
+                                                text = if (isFailoverScanning) {
+                                                    "Mencari node proxy yang tembus Muse AI..."
+                                                } else {
+                                                    "Memuat Muse AI (${loadProgress.coerceIn(5, 99)}%)..."
+                                                },
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = Color(0xFF0F172A),
                                             )
@@ -905,7 +931,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                         modifier = Modifier
                                             .align(Alignment.Center)
                                             .padding(18.dp)
-                                            .widthIn(max = 400.dp),
+                                            .widthIn(max = 430.dp),
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(16.dp),
@@ -945,6 +971,44 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     shape = RoundedCornerShape(12.dp),
                                                 ) {
                                                     Text("Muat Ulang")
+                                                }
+                                            }
+                                            if (networkConfig.isProxyActive) {
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            failoverAttempts = 0
+                                                            tryFailoverToHealthyNode(
+                                                                view = webView,
+                                                                targetUrl = currentUrl.ifBlank { startUrl },
+                                                                fallbackError = errMsg,
+                                                            )
+                                                        },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier.testTag("slot_switch_proxy_node_button"),
+                                                    ) {
+                                                        Text("Ganti Server Proxy", fontSize = 11.5.sp)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            val directCfg = networkConfig.copy(
+                                                                proxyEnabled = false,
+                                                                isAutoProxyActive = false,
+                                                            )
+                                                            NetworkProxyRepository.save(this@BaseSlotActivity, directCfg)
+                                                            networkConfig = NetworkProxyRepository.load(this@BaseSlotActivity)
+                                                            loadErrorMsg = null
+                                                            isPageLoading = true
+                                                            applyWebViewProxy(networkConfig) {
+                                                                webView?.loadUrl(currentUrl.ifBlank { MUSE_HOME_URL })
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier.testTag("slot_disable_proxy_button"),
+                                                    ) {
+                                                        Text("Matikan Proxy", fontSize = 11.5.sp, color = Color(0xFFDC2626))
+                                                    }
                                                 }
                                             }
                                         }
@@ -1030,6 +1094,156 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         webView?.onResume()
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createPopupWebView(tzScript: String): WebView {
+        return WebView(this).apply {
+            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(android.graphics.Color.WHITE)
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                useWideViewPort = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = true
+                userAgentString = userAgentString
+                    ?.replace("; wv)", ")")
+                    ?.replace("; wv", "")
+                    ?: userAgentString
+            }
+            if (tzScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(this, tzScript, setOf("*"))
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onReceivedHttpAuthRequest(
+                    view: WebView?,
+                    handler: HttpAuthHandler?,
+                    host: String?,
+                    realm: String?,
+                ) {
+                    val profile = networkConfig.activeProxyProfile
+                    if (networkConfig.isProxyActive && profile.username.isNotBlank() && handler != null) {
+                        handler.proceed(profile.username.trim(), profile.password)
+                    } else {
+                        super.onReceivedHttpAuthRequest(view, handler, host, realm)
+                    }
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    CookieManager.getInstance().flush()
+                    if (tzScript.isNotEmpty()) {
+                        view?.evaluateJavascript(tzScript, null)
+                    }
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val uri = request?.url ?: return false
+                    val scheme = uri.scheme?.lowercase().orEmpty()
+                    if (scheme == "http" || scheme == "https") return false
+                    return runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        true
+                    }.getOrDefault(true)
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onCloseWindow(window: WebView?) {
+                    dismissPopupWebView()
+                }
+            }
+        }
+    }
+
+    private fun dismissPopupWebView() {
+        val existing = popupWebView ?: return
+        popupWebView = null
+        runCatching {
+            CookieManager.getInstance().flush()
+            existing.stopLoading()
+            existing.destroy()
+        }
+    }
+
+    private fun tryFailoverToHealthyNode(
+        view: WebView?,
+        targetUrl: String,
+        fallbackError: String,
+    ) {
+        if (isFailoverScanning) return
+        isFailoverScanning = true
+        loadErrorMsg = null
+        isPageLoading = true
+        val cur = networkConfig.activeProxyProfile
+        if (cur.isValid) {
+            triedNodeKeys.add("${cur.cleanHost}:${cur.port}")
+        }
+        val cc = if (networkConfig.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US"
+        Toast.makeText(
+            this,
+            "Koneksi proxy gagal ke Muse, mencari server $cc baru...",
+            Toast.LENGTH_SHORT,
+        ).show()
+
+        lifecycleScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                NetworkProxyRepository.loadVerifiedNodes(this@BaseSlotActivity)
+                    .firstOrNull { node ->
+                        node.countryCode.equals(cc, ignoreCase = true) && node.key !in triedNodeKeys
+                    }
+            }
+            val chosen: PublicProxyCandidate? = if (cached != null) {
+                cached
+            } else {
+                val scan = NetworkProxyRepository.fetchAndVerifyBestProxy(
+                    targetCountry = cc,
+                    excludeKeys = triedNodeKeys,
+                )
+                if (scan.verifiedNodes.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        NetworkProxyRepository.saveVerifiedNodes(this@BaseSlotActivity, scan.verifiedNodes)
+                    }
+                }
+                scan.bestNode
+            }
+
+            isFailoverScanning = false
+            if (chosen != null) {
+                triedNodeKeys.add(chosen.key)
+                val targetRegion = NetworkProxyRepository.regionForVerifiedNode(chosen.countryCode, chosen.verifiedTimeZone)
+                val updatedProfiles = networkConfig.profiles.toMutableMap().apply {
+                    put(targetRegion.key, chosen.toServerProfile(targetRegion.key))
+                }
+                val nextCfg = networkConfig.copy(
+                    selectedRegion = targetRegion,
+                    lockTimeZone = true,
+                    proxyEnabled = true,
+                    isAutoProxyActive = true,
+                    lastAutoNodeLabel = chosen.label,
+                    profiles = updatedProfiles,
+                )
+                NetworkProxyRepository.save(this@BaseSlotActivity, nextCfg)
+                networkConfig = NetworkProxyRepository.load(this@BaseSlotActivity)
+                loadErrorMsg = null
+                isPageLoading = true
+                applyWebViewProxy(networkConfig) {
+                    view?.loadUrl(targetUrl)
+                }
+            } else {
+                isPageLoading = false
+                loadErrorMsg = fallbackError
+            }
+        }
+    }
+
     private fun applyWebViewProxy(config: NetworkProxyConfig, onReady: () -> Unit) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             onReady()
@@ -1037,22 +1251,59 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         }
         val executor = java.util.concurrent.Executor { runnable -> runOnUiThread(runnable) }
         val profile = config.activeProxyProfile
-        val rule = if (config.isProxyActive) profile.proxyRuleString() else null
-        runCatching {
-            if (!rule.isNullOrBlank()) {
-                val builder = ProxyConfig.Builder().addProxyRule(rule)
-                if (config.bypassLocal) {
-                    builder.bypassSimpleHostnames()
-                    builder.addBypassRule("localhost")
-                    builder.addBypassRule("127.0.0.1")
-                }
-                ProxyController.getInstance().setProxyOverride(builder.build(), executor) {
-                    onReady()
-                }
-            } else {
+        val oldRelay = localProxyRelay
+        localProxyRelay = null
+        oldRelay?.stop()
+
+        if (!config.isProxyActive) {
+            runCatching {
                 ProxyController.getInstance().clearProxyOverride(executor) {
                     onReady()
                 }
+            }.onFailure {
+                onReady()
+            }
+            return
+        }
+
+        val needsLocalRelay = profile.protocol == ProxyProtocol.SOCKS5 || profile.username.isNotBlank()
+        if (needsLocalRelay) {
+            lifecycleScope.launch {
+                val relay = withContext(Dispatchers.IO) {
+                    runCatching { LocalProxyRelay(profile) }.getOrNull()
+                }
+                if (relay == null) {
+                    onReady()
+                    return@launch
+                }
+                localProxyRelay = relay
+                applyProxyRuleToController(relay.localProxyRule, config.bypassLocal, executor, onReady)
+            }
+        } else {
+            val directRule = profile.proxyRuleString()
+            if (directRule.isNullOrBlank()) {
+                onReady()
+                return
+            }
+            applyProxyRuleToController(directRule, config.bypassLocal, executor, onReady)
+        }
+    }
+
+    private fun applyProxyRuleToController(
+        rule: String,
+        bypassLocal: Boolean,
+        executor: java.util.concurrent.Executor,
+        onReady: () -> Unit,
+    ) {
+        runCatching {
+            val builder = ProxyConfig.Builder().addProxyRule(rule)
+            if (bypassLocal) {
+                builder.bypassSimpleHostnames()
+                builder.addBypassRule("localhost")
+                builder.addBypassRule("127.0.0.1")
+            }
+            ProxyController.getInstance().setProxyOverride(builder.build(), executor) {
+                onReady()
             }
         }.onFailure {
             onReady()
@@ -1060,6 +1311,9 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        dismissPopupWebView()
+        localProxyRelay?.stop()
+        localProxyRelay = null
         webView?.destroy()
         webView = null
         super.onDestroy()
@@ -1111,7 +1365,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             val trimmed = url.trim()
             if (trimmed.isEmpty()) return MUSE_HOME_URL
             val low = trimmed.lowercase().trimEnd('/')
-            return if (low == "https://muse.ai/login" || low == "http://muse.ai/login" || low == "http://muse.ai" || low == "https://muse.ai") {
+            return if (low == "http://muse.ai" || low == "https://muse.ai") {
                 MUSE_HOME_URL
             } else {
                 trimmed
