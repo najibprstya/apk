@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -83,6 +84,7 @@ fun ManageAccountsDialog(
     onToggleSleep: (AccountSlot) -> Unit,
     onOpenSlot: (AccountSlot) -> Unit,
     onEditSlot: (AccountSlot) -> Unit,
+    onChatSlot: (AccountSlot) -> Unit,
     onToggleFavorite: (AccountSlot) -> Unit,
     onResetDefaults: () -> Unit,
     onDismiss: () -> Unit,
@@ -221,15 +223,29 @@ fun ManageAccountsDialog(
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     OutlinedButton(
                                         onClick = { onEditSlot(slot) },
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
                                         Text("Edit", fontSize = 11.sp)
+                                    }
+                                    IconButton(
+                                        onClick = { onChatSlot(slot) },
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (slot.museAiLinked) EmeraldOnline.copy(alpha = 0.16f) else IndigoSoft),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Forum,
+                                            contentDescription = "Obrolan ${slot.name}",
+                                            tint = if (slot.museAiLinked) EmeraldOnline else IndigoPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                     Button(
                                         onClick = { onOpenSlot(slot) },
@@ -237,7 +253,7 @@ fun ManageAccountsDialog(
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
                                         Text("Buka", fontSize = 11.sp)
                                     }
                                 }
@@ -516,11 +532,11 @@ fun AboutMusengDialog(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "• Ketuk karakter: Buka akun WebView slot tersebut",
+                            text = "• Ketuk karakter: Buka obrolan & hubungkan akun Muse AI slot tersebut",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            text = "• Tekan lama karakter: Edit nama, URL, warna & ruangan",
+                            text = "• Tekan lama karakter: Edit nama, URL WebView, warna & ruangan",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(

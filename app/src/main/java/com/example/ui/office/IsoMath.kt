@@ -25,13 +25,30 @@ data class IsoCamera(
     val coolTint: Float = 0f, // >0 = dawn/moonlight cool hue
     val sunShiftX: Float = 0.24f,
     val sunShiftY: Float = 0.16f,
+    val yawRad: Float = 0f,
+    val pivotX: Float = 6.6f,
+    val pivotY: Float = 7.8f,
 ) {
-    // Crisp 30-degree-like architectural isometric projection
-    // X goes right-down, Y goes left-down, Z goes straight up
+    private fun rotated(x: Float, y: Float): Pair<Float, Float> {
+        if (yawRad == 0f) return x to y
+        val dx = x - pivotX
+        val dy = y - pivotY
+        val c = cos(yawRad.toDouble()).toFloat()
+        val s = sin(yawRad.toDouble()).toFloat()
+        return (dx * c - dy * s + pivotX) to (dx * s + dy * c + pivotY)
+    }
+
+    // Crisp 30-degree-like architectural isometric projection with full 360° yaw orbit
     fun project(x: Float, y: Float, z: Float): Offset {
-        val sx = originX + (x - y) * 0.866f * unit
-        val sy = originY + (x + y) * 0.46f * unit - z * 0.94f * unit
+        val (rx, ry) = rotated(x, y)
+        val sx = originX + (rx - ry) * 0.866f * unit
+        val sy = originY + (rx + ry) * 0.46f * unit - z * 0.94f * unit
         return Offset(sx, sy)
+    }
+
+    fun depthOf(x: Float, y: Float): Float {
+        val (rx, ry) = rotated(x, y)
+        return rx + ry
     }
 }
 
@@ -110,19 +127,35 @@ fun DrawScope.drawIsoBox(
     val p111 = cam.project(x + dx, y + dy, z + dz)
     val p011 = cam.project(x, y + dy, z + dz)
 
+    val p000 = cam.project(x, y, z)
     val p100 = cam.project(x + dx, y, z)
     val p110 = cam.project(x + dx, y + dy, z)
     val p010 = cam.project(x, y + dy, z)
 
     val stroke = strokeColor?.copy(alpha = (strokeColor.alpha * cam.alpha).coerceIn(0f, 1f))
 
-    // Left visible face (+Y front-left facing)
-    if (drawLeft) {
-        drawIsoQuad(p011, p111, p110, p010, leftColor.applyMood(cam), stroke, strokeWidth)
-    }
-    // Right visible face (+X front-right facing)
-    if (drawRight) {
-        drawIsoQuad(p111, p101, p100, p110, rightColor.applyMood(cam), stroke, strokeWidth)
+    if (drawLeft || drawRight) {
+        if (cam.yawRad == 0f) {
+            if (drawLeft) {
+                drawIsoQuad(p011, p111, p110, p010, leftColor.applyMood(cam), stroke, strokeWidth)
+            }
+            if (drawRight) {
+                drawIsoQuad(p111, p101, p100, p110, rightColor.applyMood(cam), stroke, strokeWidth)
+            }
+        } else {
+            data class BoxFace(val a: Offset, val b: Offset, val c: Offset, val d: Offset, val color: Color, val depth: Float, val show: Boolean)
+            val faces = listOf(
+                BoxFace(p011, p111, p110, p010, leftColor, (p010.y + p110.y) * 0.5f, drawLeft),
+                BoxFace(p111, p101, p100, p110, rightColor, (p110.y + p100.y) * 0.5f, drawRight),
+                BoxFace(p101, p001, p000, p100, leftColor.shade(0.92f), (p100.y + p000.y) * 0.5f, drawLeft),
+                BoxFace(p001, p011, p010, p000, rightColor.shade(0.92f), (p000.y + p010.y) * 0.5f, drawRight),
+            ).sortedBy { it.depth }.takeLast(2)
+            for (f in faces) {
+                if (f.show) {
+                    drawIsoQuad(f.a, f.b, f.c, f.d, f.color.applyMood(cam), stroke, strokeWidth)
+                }
+            }
+        }
     }
     // Top face (+Z)
     if (drawTop) {
@@ -912,10 +945,18 @@ fun DrawScope.drawIsoWallBannerText(
 ) {
     if (cam.alpha < 0.25f) return
     val p = cam.project(x, y, z)
+    val dirX = if (isLeftWall) 0.5f else 0f
+    val dirY = if (isLeftWall) 0f else -0.5f
+    val q = cam.project(x + dirX, y + dirY, z)
+    val ddx = q.x - p.x
+    val ddy = q.y - p.y
+    if (ddx <= 0.6f) return
+    val faceFade = (ddx / (cam.unit * 0.28f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val slope = (ddy / ddx).coerceIn(-0.85f, 0.85f)
     val pxSize = (cam.unit * sizeFactor).coerceIn(6.5f, 19f)
     drawIntoCanvas { canvas ->
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textColor.copy(alpha = (textColor.alpha * cam.alpha).coerceIn(0f, 1f)).toArgb()
+            color = textColor.copy(alpha = (textColor.alpha * cam.alpha * faceFade).coerceIn(0f, 1f)).toArgb()
             textSize = pxSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
@@ -923,7 +964,6 @@ fun DrawScope.drawIsoWallBannerText(
         }
         canvas.nativeCanvas.save()
         canvas.nativeCanvas.translate(p.x, p.y)
-        val slope = if (isLeftWall) 0.50f else -0.50f
         canvas.nativeCanvas.skew(0f, slope)
         canvas.nativeCanvas.drawText(text, 0f, pxSize * 0.3f, paint)
         canvas.nativeCanvas.restore()

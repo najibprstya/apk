@@ -10,11 +10,13 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.configureAppCheck
 import com.example.data.AccountSlot
 import com.example.slots.BaseSlotActivity
 import com.example.slots.slotActivityClass
 import com.example.ui.OfficeViewModel
 import com.example.ui.dashboard.AboutMusengDialog
+import com.example.ui.dashboard.ChatSheetDialog
 import com.example.ui.dashboard.ManageAccountsDialog
 import com.example.ui.dashboard.OfficeHudScreen
 import com.example.ui.dashboard.SlotEditorDialog
@@ -25,6 +27,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must run before setContent, ViewModels, or any Firebase operations.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -57,7 +61,7 @@ class MainActivity : ComponentActivity() {
                         if (state.isSlotSleeping(slot.id)) {
                             viewModel.wakeSlot(slot)
                         } else {
-                            launchSlot(slot)
+                            viewModel.openChatDialog(slot.id)
                         }
                     },
                     onEditSlot = { slot -> viewModel.openSlotEditor(slot) },
@@ -68,12 +72,16 @@ class MainActivity : ComponentActivity() {
                     onCycleLighting = { viewModel.cycleLightingMode() },
                     onCycleWeather = { viewModel.cycleWeatherMode() },
                     onZoomBy = { delta -> viewModel.zoomBy(delta) },
+                    onRotateCamera = { deltaDeg -> viewModel.rotateCameraBy(deltaDeg) },
                     onResetCamera = { viewModel.resetCamera() },
+                    onTriggerActivity = { activity -> viewModel.triggerActivity(activity) },
+                    onTriggerGossip = { viewModel.triggerGossipBurst() },
                     onToggleNews = { viewModel.toggleNewsPanel() },
                     onRefreshNews = { viewModel.refreshNews() },
                     onBroadcastHeadline = { viewModel.broadcastHeadline(it) },
                     onOpenAbout = { viewModel.setShowAbout(true) },
                     onOpenManage = { viewModel.setShowManageSheet(true) },
+                    onOpenChat = { viewModel.openChatDialog() },
                     onWakeAll = { viewModel.wakeAllSlots() },
                     onSleepAll = { viewModel.sleepAllSlots() },
                 )
@@ -98,9 +106,35 @@ class MainActivity : ComponentActivity() {
                             viewModel.setShowManageSheet(false)
                             viewModel.openSlotEditor(slot)
                         },
+                        onChatSlot = { slot ->
+                            viewModel.setShowManageSheet(false)
+                            viewModel.openChatDialog(slot.id)
+                        },
                         onToggleFavorite = { slot -> viewModel.toggleFavorite(slot) },
                         onResetDefaults = { viewModel.resetAllSlots() },
                         onDismiss = { viewModel.setShowManageSheet(false) },
+                    )
+                }
+
+                if (state.showChatDialog) {
+                    ChatSheetDialog(
+                        slots = state.slots,
+                        activeSlotId = state.activeChatSlotId,
+                        messagesBySlot = state.chatMessagesBySlot,
+                        streamingTextBySlot = state.streamingChatTextBySlot,
+                        isSendingSlotId = state.sendingChatSlotId,
+                        isNight = state.isNight,
+                        clockText = state.clockText,
+                        onSelectSlot = { viewModel.selectChatSlot(it) },
+                        onSendMessage = { slot, text -> viewModel.sendChatMessage(slot, text) },
+                        onLinkMuseAi = { slotId, handle, url -> viewModel.linkMuseAi(slotId, handle, url) },
+                        onUnlinkMuseAi = { slotId -> viewModel.unlinkMuseAi(slotId) },
+                        onClearChat = { slotId -> viewModel.clearChat(slotId) },
+                        onOpenSlotWebView = { slot ->
+                            viewModel.dismissChatDialog()
+                            launchSlot(slot)
+                        },
+                        onDismiss = { viewModel.dismissChatDialog() },
                     )
                 }
 

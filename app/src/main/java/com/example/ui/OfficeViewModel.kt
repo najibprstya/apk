@@ -1,11 +1,16 @@
 package com.example.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.MuseAiChatService
 import com.example.data.AccountSlot
 import com.example.data.BubbleKind
+import com.example.data.CharacterActivity
 import com.example.data.CharacterBubble
+import com.example.data.ChatMessage
+import com.example.data.ChatPrefsRepository
 import com.example.data.LightingMode
 import com.example.data.NewsHeadline
 import com.example.data.NewsRepository
@@ -13,6 +18,8 @@ import com.example.data.OfficeZone
 import com.example.data.ResolvedPhase
 import com.example.data.SlotPrefsRepository
 import com.example.data.WeatherMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +29,7 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 
 data class CameraCommand(
     val seq: Long,
@@ -54,9 +62,18 @@ data class OfficeUiState(
     val editingSlot: AccountSlot? = null,
     val showAboutDialog: Boolean = false,
     val showManageSheet: Boolean = false,
+    val showChatDialog: Boolean = false,
+    val activeChatSlotId: Int = 1,
+    val chatMessagesBySlot: Map<Int, List<ChatMessage>> = emptyMap(),
+    val streamingChatTextBySlot: Map<Int, String> = emptyMap(),
+    val sendingChatSlotId: Int? = null,
     val selectedSlotId: Int? = null,
+    val cameraYawDeg: Float = 0f,
+    val characterActivities: Map<Int, CharacterActivity> = emptyMap(),
+    val activeFocusActivity: CharacterActivity? = null,
     val cameraCommand: CameraCommand? = null,
 ) {
+    val linkedMuseCount: Int get() = slots.count { it.museAiLinked }
     val effectivePhase: ResolvedPhase
         get() = when (lightingMode) {
             LightingMode.AUTO -> clockPhase
@@ -169,11 +186,13 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     init {
         val loadedSlots = SlotPrefsRepository.loadAll(application)
         val cachedNews = NewsRepository.loadCached(application)
+        val loadedChats = ChatPrefsRepository.loadAll(application)
         val (clockText, phase, hf) = currentWibClock()
         _uiState.update {
             it.copy(
                 slots = loadedSlots,
                 headlines = cachedNews,
+                chatMessagesBySlot = loadedChats,
                 clockText = clockText,
                 clockPhase = phase,
                 wibHourFloat = hf,
@@ -184,6 +203,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         refreshNews()
         startBubbleCycle()
         startPeriodicNewsRefresh()
+        startActivityCycle()
     }
 
     private fun startClockTicker() {
@@ -582,11 +602,162 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun startActivityCycle() {
+        viewModelScope.launch {
+            delay(800L)
+            assignInitialActivities()
+            while (true) {
+                delay(16_000L)
+                rotateAutonomousActivities()
+            }
+        }
+    }
+
+    private fun assignInitialActivities() {
+        _uiState.update { state ->
+            val map = mutableMapOf<Int, CharacterActivity>()
+            state.slots.forEachIndexed { idx, slot ->
+                map[slot.id] = when (idx % 5) {
+                    0 -> CharacterActivity.BILLIARD
+                    1 -> CharacterActivity.COFFEE
+                    2 -> CharacterActivity.SWIMMING
+                    3 -> CharacterActivity.WORKING
+                    else -> CharacterActivity.WALKING
+                }
+            }
+            state.copy(characterActivities = map)
+        }
+    }
+
+    private fun rotateAutonomousActivities() {
+        _uiState.update { state ->
+            val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
+            if (awake.isEmpty()) return@update state
+            val nextMap = state.characterActivities.toMutableMap()
+            val pool = listOf(
+                CharacterActivity.BILLIARD,
+                CharacterActivity.COFFEE,
+                CharacterActivity.SWIMMING,
+                CharacterActivity.WORKING,
+                CharacterActivity.WALKING,
+            )
+            // Keep at least 2 players rotating naturally across fun activities
+            val pick1 = awake[speakerCursor % awake.size]
+            val pick2 = awake[(speakerCursor + 3) % awake.size]
+            val act1 = pool[chatterTick % pool.size]
+            val act2 = pool[(chatterTick + 2) % pool.size]
+            nextMap[pick1.id] = act1
+            nextMap[pick2.id] = act2
+            state.copy(characterActivities = nextMap)
+        }
+    }
+
+    fun rotateCameraBy(deltaDeg: Float) {
+        _uiState.update { it.copy(cameraYawDeg = it.cameraYawDeg + deltaDeg) }
+    }
+
+    fun triggerActivity(activity: CharacterActivity) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
+            if (awake.isEmpty()) return@update state.copy(wakingToast = "Karakter sedang tidur di Ruang Istirahat! Bangunkan dulu.")
+            val p1 = awake[speakerCursor % awake.size]
+            val p2 = if (awake.size > 1) awake[(speakerCursor + 1) % awake.size] else null
+            speakerCursor += 2
+
+            val updatedActivities = state.characterActivities.toMutableMap()
+            updatedActivities[p1.id] = activity
+            if (p2 != null) updatedActivities[p2.id] = activity
+
+            val (zone, line1, line2, toast) = when (activity) {
+                CharacterActivity.BILLIARD -> Quad(
+                    OfficeZone.CHILL,
+                    "Ayo tanding billiard! Bola 8 masuk dulu!",
+                    "Siap, aku break dulu ya!",
+                    "${p1.name}${if (p2 != null) " & ${p2.name}" else ""} lagi main Billiard di Chill Room!",
+                )
+                CharacterActivity.COFFEE -> Quad(
+                    OfficeZone.KAFE,
+                    "Bikin es kopi susu dulu biar melek!",
+                    "Aku pesan cappuccino ya!",
+                    "${p1.name}${if (p2 != null) " & ${p2.name}" else ""} lagi bikin kopi di Kafe Lounge!",
+                )
+                CharacterActivity.SWIMMING -> Quad(
+                    OfficeZone.KOLAM,
+                    "Seger banget berenang di kolam!",
+                    "Lomba nyebur yuk!",
+                    "${p1.name}${if (p2 != null) " & ${p2.name}" else ""} lagi berenang di Kolam!",
+                )
+                else -> Quad(
+                    OfficeZone.COMMAND,
+                    "Kembali fokus kerja dulu guys!",
+                    "Gas selesain tugas!",
+                    "${p1.name} kembali beraktivitas.",
+                )
+            }
+
+            val updatedBubbles = state.activeBubbles.toMutableMap()
+            updatedBubbles[p1.id] = CharacterBubble(
+                slotId = p1.id,
+                text = line1,
+                tag = activity.name,
+                kind = BubbleKind.OFFICE,
+                shownAtMs = now,
+                durationMs = 6_400L,
+            )
+            if (p2 != null) {
+                updatedBubbles[p2.id] = CharacterBubble(
+                    slotId = p2.id,
+                    text = line2,
+                    tag = "BALAS",
+                    kind = BubbleKind.REPLY,
+                    shownAtMs = now + 200L,
+                    durationMs = 5_800L,
+                )
+            }
+
+            state.copy(
+                selectedZone = zone,
+                selectedFloor = zone.floor,
+                characterActivities = updatedActivities,
+                activeFocusActivity = activity,
+                activeBubbles = updatedBubbles,
+                activeBubbleSlotId = p1.id,
+                wakingToast = toast,
+                cameraCommand = CameraCommand(
+                    seq = ++commandSeq,
+                    centerX = zone.focusCenterX,
+                    centerY = zone.focusCenterY,
+                    zoom = zone.focusZoom,
+                    reset = false,
+                ),
+            )
+        }
+        scheduleToastClear()
+    }
+
+    private data class Quad(val zone: OfficeZone, val line1: String, val line2: String, val toast: String)
+
+    fun triggerGossipBurst() {
+        val state = _uiState.value
+        val nextHeadline = state.headlines.getOrNull(state.activeHeadlineIndex % state.headlines.size.coerceAtLeast(1))
+        if (nextHeadline != null) {
+            broadcastHeadline(nextHeadline)
+            _uiState.update { it.copy(activeHeadlineIndex = (it.activeHeadlineIndex + 1) % it.headlines.size) }
+        } else {
+            emitNextBubbleBatch(initialSeed = true)
+            _uiState.update { it.copy(wakingToast = "Karakter mulai ngobrol bareng!") }
+            scheduleToastClear()
+        }
+    }
+
     fun resetCamera() {
         _uiState.update {
             it.copy(
                 selectedZone = OfficeZone.SEMUA,
                 selectedFloor = 0,
+                cameraYawDeg = 0f,
+                activeFocusActivity = null,
                 cameraCommand = CameraCommand(
                     seq = ++commandSeq,
                     centerX = 0f,
@@ -678,6 +849,194 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setShowManageSheet(show: Boolean) {
         _uiState.update { it.copy(showManageSheet = show) }
+    }
+
+    fun openChatDialog(slotId: Int? = null) {
+        _uiState.update { state ->
+            val targetId = slotId ?: state.activeChatSlotId.takeIf { id -> state.slots.any { it.id == id } }
+                ?: state.slots.firstOrNull()?.id ?: 1
+            state.copy(
+                showChatDialog = true,
+                activeChatSlotId = targetId,
+                selectedSlotId = targetId,
+            )
+        }
+    }
+
+    fun dismissChatDialog() {
+        _uiState.update { it.copy(showChatDialog = false) }
+    }
+
+    fun selectChatSlot(slotId: Int) {
+        _uiState.update { it.copy(activeChatSlotId = slotId, selectedSlotId = slotId) }
+    }
+
+    fun linkMuseAi(slotId: Int, handle: String, optionalUrl: String? = null) {
+        val cleanHandle = handle.trim()
+        if (cleanHandle.isEmpty()) return
+        val app = getApplication<Application>()
+        SlotPrefsRepository.setMuseAiLink(app, slotId, linked = true, handle = cleanHandle, optionalUrl = optionalUrl)
+        val refreshed = SlotPrefsRepository.loadAll(app)
+        val slotName = refreshed.firstOrNull { it.id == slotId }?.name ?: "Akun $slotId"
+        _uiState.update {
+            it.copy(
+                slots = refreshed,
+                wakingToast = "$slotName berhasil terhubung ke akun Muse AI ($cleanHandle)!",
+            )
+        }
+        scheduleToastClear()
+    }
+
+    fun unlinkMuseAi(slotId: Int) {
+        val app = getApplication<Application>()
+        SlotPrefsRepository.setMuseAiLink(app, slotId, linked = false, handle = "")
+        val refreshed = SlotPrefsRepository.loadAll(app)
+        val slotName = refreshed.firstOrNull { it.id == slotId }?.name ?: "Akun $slotId"
+        _uiState.update {
+            it.copy(
+                slots = refreshed,
+                wakingToast = "Koneksi Muse AI $slotName diputuskan.",
+            )
+        }
+        scheduleToastClear()
+    }
+
+    fun clearChat(slotId: Int) {
+        ChatPrefsRepository.clearMessages(getApplication(), slotId)
+        _uiState.update {
+            it.copy(
+                chatMessagesBySlot = it.chatMessagesBySlot - slotId,
+                streamingChatTextBySlot = it.streamingChatTextBySlot - slotId,
+            )
+        }
+    }
+
+    fun sendChatMessage(slot: AccountSlot, rawText: String) {
+        val userText = rawText.trim()
+        if (userText.isEmpty()) return
+        // Strict account gate: refuse sending unless connected to Muse AI
+        if (!slot.museAiLinked) {
+            _uiState.update {
+                it.copy(wakingToast = "Hubungkan ${slot.name} ke akun Muse AI dulu untuk mengobrol.")
+            }
+            scheduleToastClear()
+            return
+        }
+        if (_uiState.value.sendingChatSlotId != null) return
+
+        val now = System.currentTimeMillis()
+        val timeText = _uiState.value.clockText
+        val priorHistory = _uiState.value.chatMessagesBySlot[slot.id].orEmpty()
+        val userMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            slotId = slot.id,
+            isFromUser = true,
+            text = userText,
+            timestampText = timeText,
+            timestampMs = now,
+        )
+        val updatedWithUser = priorHistory + userMsg
+        ChatPrefsRepository.saveMessages(getApplication(), slot.id, updatedWithUser)
+
+        val weatherLabel = _uiState.value.weatherMode.label
+        val latestHeadline = _uiState.value.currentHeadline?.title
+
+        _uiState.update { state ->
+            state.copy(
+                chatMessagesBySlot = state.chatMessagesBySlot + (slot.id to updatedWithUser),
+                streamingChatTextBySlot = state.streamingChatTextBySlot + (slot.id to ""),
+                sendingChatSlotId = slot.id,
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val fullReply = MuseAiChatService.sendMessageStream(
+                    slot = slot,
+                    priorHistory = priorHistory,
+                    userMessage = userText,
+                    clockText = timeText,
+                    weatherLabel = weatherLabel,
+                    latestHeadline = latestHeadline,
+                    onDelta = { accumulated ->
+                        _uiState.update { state ->
+                            state.copy(
+                                streamingChatTextBySlot = state.streamingChatTextBySlot + (slot.id to accumulated),
+                            )
+                        }
+                    },
+                ).trim()
+
+                if (fullReply.isNotBlank()) {
+                    val replyTime = System.currentTimeMillis()
+                    val aiMsg = ChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        slotId = slot.id,
+                        isFromUser = false,
+                        text = fullReply,
+                        timestampText = _uiState.value.clockText,
+                        timestampMs = replyTime,
+                    )
+                    val finalList = (_uiState.value.chatMessagesBySlot[slot.id].orEmpty()) + aiMsg
+                    ChatPrefsRepository.saveMessages(getApplication(), slot.id, finalList)
+
+                    val previewBubble = if (fullReply.length > 96) {
+                        fullReply.take(93).trimEnd() + "..."
+                    } else {
+                        fullReply
+                    }
+
+                    _uiState.update { state ->
+                        state.copy(
+                            chatMessagesBySlot = state.chatMessagesBySlot + (slot.id to finalList),
+                            streamingChatTextBySlot = state.streamingChatTextBySlot - slot.id,
+                            sendingChatSlotId = null,
+                            activeBubbles = state.activeBubbles + (
+                                slot.id to CharacterBubble(
+                                    slotId = slot.id,
+                                    text = previewBubble,
+                                    tag = "MUSE AI",
+                                    kind = BubbleKind.REPLY,
+                                    shownAtMs = replyTime,
+                                    durationMs = 7_500L,
+                                )
+                            ),
+                            activeBubbleSlotId = slot.id,
+                        )
+                    }
+                } else {
+                    appendChatError(slot.id, "Respons AI kosong. Silakan coba kirim ulang.")
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e("OfficeViewModel", "Muse AI chat timed out", e)
+                appendChatError(slot.id, "Koneksi ke AI melebihi batas waktu. Coba kirim lagi ya.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("OfficeViewModel", "Muse AI chat failed", e)
+                appendChatError(slot.id, e.localizedMessage ?: "Gagal menghubungi layanan AI. Periksa koneksi internet.")
+            }
+        }
+    }
+
+    private fun appendChatError(slotId: Int, errorText: String) {
+        val errMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            slotId = slotId,
+            isFromUser = false,
+            text = errorText,
+            timestampText = _uiState.value.clockText,
+            timestampMs = System.currentTimeMillis(),
+            isError = true,
+        )
+        _uiState.update { state ->
+            val nextList = state.chatMessagesBySlot[slotId].orEmpty() + errMsg
+            state.copy(
+                chatMessagesBySlot = state.chatMessagesBySlot + (slotId to nextList),
+                streamingChatTextBySlot = state.streamingChatTextBySlot - slotId,
+                sendingChatSlotId = null,
+            )
+        }
     }
 
     fun reloadSlots() {

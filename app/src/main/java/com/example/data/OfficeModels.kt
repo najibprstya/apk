@@ -23,19 +23,28 @@ enum class OfficeZone(
     val focusZoom: Float,
 ) {
     SEMUA("ALL", "Semua", "KANTOR MUSENG", 0, ZoneAllColor, 0xFF6366F1, 0f, 0f, 1.0f),
-    COMMAND("COMMAND", "Command Center", "COMMAND CENTER", 2, ZoneCommandColor, 0xFF2563EB, 5.7f, 8.6f, 1.48f),
-    KERJA("KERJA", "Ruang Kerja", "RUANG KERJA", 2, ZoneWorkColor, 0xFF14B8A6, 5.7f, 3.3f, 1.48f),
-    SERVER("SERVER", "Server & Lab", "SERVER LAB", 2, ZoneServerColor, 0xFF475569, 5.7f, 1.0f, 1.56f),
-    LOBBY("LOBBY", "Lobby Utama", "LOBBY MUSENG", 1, ZoneLobbyColor, 0xFFEC4899, 9.5f, 5.3f, 1.44f),
-    KAFE("KAFE", "Kafe & Lounge", "KAFE LOUNGE", 1, ZoneCafeColor, 0xFFD97706, 9.5f, 8.6f, 1.44f),
-    KOLAM("KOLAM", "Kolam & Taman", "KOLAM & TAMAN", 1, ZonePoolColor, 0xFF06B6D4, 9.5f, 1.8f, 1.46f),
-    MUSIK("MUSIK", "Studio Musik", "STUDIO MUSIK", 3, ZoneMusicColor, 0xFFEA580C, 1.9f, 8.2f, 1.52f),
-    GAME("GAME", "Game & Bioskop", "GAME & CINEMA", 3, ZoneGameColor, 0xFF8B5CF6, 1.9f, 1.2f, 1.56f);
+    COMMAND("COMMAND", "Command Center", "COMMAND CENTER", 1, ZoneCommandColor, 0xFF2563EB, 8.2f, 13.0f, 1.48f),
+    KERJA("KERJA", "Ruang Kerja", "RUANG KERJA", 1, ZoneWorkColor, 0xFF14B8A6, 8.2f, 5.1f, 1.48f),
+    SERVER("SERVER", "Server & Lab", "SERVER LAB", 1, ZoneServerColor, 0xFF475569, 8.2f, 1.8f, 1.54f),
+    LOBBY("LOBBY", "Lobby Utama", "LOBBY MUSENG", 1, ZoneLobbyColor, 0xFFEC4899, 11.4f, 7.6f, 1.44f),
+    KAFE("KAFE", "Kafe & Kopi", "KAFE LOUNGE", 1, ZoneCafeColor, 0xFFD97706, 11.4f, 12.6f, 1.44f),
+    KOLAM("KOLAM", "Kolam Renang", "KOLAM & TAMAN", 1, ZonePoolColor, 0xFF06B6D4, 11.3f, 2.5f, 1.46f),
+    CHILL("CHILL", "Chill & Billiard", "CHILL & BILLIARD", 2, Color(0xFF10B981), 0xFF10B981, 3.4f, 9.5f, 1.50f),
+    MUSIK("MUSIK", "Studio Musik", "STUDIO MUSIK", 2, ZoneMusicColor, 0xFFEA580C, 3.4f, 13.4f, 1.50f),
+    GAME("GAME", "Game & Bioskop", "GAME & CINEMA", 2, ZoneGameColor, 0xFF8B5CF6, 3.4f, 1.9f, 1.52f);
 
     companion object {
         val roomZones: List<OfficeZone> = entries.filter { it != SEMUA }
         fun fromId(id: String?): OfficeZone = entries.firstOrNull { it.id == id } ?: LOBBY
     }
+}
+
+enum class CharacterActivity {
+    WALKING,
+    BILLIARD,
+    COFFEE,
+    SWIMMING,
+    WORKING,
 }
 
 enum class LightingMode(val label: String) {
@@ -71,6 +80,18 @@ data class AccountSlot(
     val hairColorHex: Long,
     val skinToneHex: Long,
     val roleLabel: String,
+    val museAiLinked: Boolean = false,
+    val museAiHandle: String = "",
+)
+
+data class ChatMessage(
+    val id: String,
+    val slotId: Int,
+    val isFromUser: Boolean,
+    val text: String,
+    val timestampText: String,
+    val timestampMs: Long,
+    val isError: Boolean = false,
 )
 
 data class NewsHeadline(
@@ -102,6 +123,7 @@ data class UrlPreset(
 )
 
 val DEFAULT_URL_PRESETS = listOf(
+    UrlPreset("Muse AI", "https://muse.ai", "muse.ai", Color(0xFF4F46E5)),
     UrlPreset("WhatsApp", "https://web.whatsapp.com", "web.whatsapp.com", Color(0xFF16A34A)),
     UrlPreset("Telegram", "https://web.telegram.org", "web.telegram.org", Color(0xFF0EA5E9)),
     UrlPreset("Discord", "https://discord.com/app", "discord.com", Color(0xFF5865F2)),

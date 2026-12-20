@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
@@ -59,6 +60,8 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Pool
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RotateLeft
+import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -66,6 +69,7 @@ import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
+import androidx.compose.material.icons.rounded.Weekend
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AccountSlot
+import com.example.data.CharacterActivity
 import com.example.data.LightingMode
 import com.example.data.NewsHeadline
 import com.example.data.OfficeZone
@@ -126,12 +131,16 @@ fun OfficeHudScreen(
     onCycleLighting: () -> Unit,
     onCycleWeather: () -> Unit,
     onZoomBy: (Float) -> Unit,
+    onRotateCamera: (Float) -> Unit,
     onResetCamera: () -> Unit,
+    onTriggerActivity: (CharacterActivity) -> Unit,
+    onTriggerGossip: () -> Unit,
     onToggleNews: () -> Unit,
     onRefreshNews: () -> Unit,
     onBroadcastHeadline: (NewsHeadline) -> Unit,
     onOpenAbout: () -> Unit,
     onOpenManage: () -> Unit,
+    onOpenChat: () -> Unit,
     onWakeAll: () -> Unit,
     onSleepAll: () -> Unit,
     modifier: Modifier = Modifier,
@@ -488,7 +497,7 @@ fun OfficeHudScreen(
                             color = textMuted,
                         )
                         Text(
-                            text = "3 Lantai",
+                            text = "2 Lantai",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
                             color = IndigoPrimary,
                         )
@@ -684,6 +693,61 @@ fun OfficeHudScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                // Interactive Activity Action Pills (Billiard / Ngopi / Berenang / Gosip)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactActivityPill(
+                        label = "Billiard",
+                        icon = Icons.Rounded.Weekend,
+                        accent = Color(0xFF10B981),
+                        hudBg = hudBg,
+                        hudBorder = hudBorder,
+                        textPrimary = textPrimary,
+                        testTag = "activity_billiard_button",
+                        onClick = { onTriggerActivity(CharacterActivity.BILLIARD) },
+                    )
+                    CompactActivityPill(
+                        label = "Ngopi",
+                        icon = Icons.Rounded.LocalCafe,
+                        accent = Color(0xFFD97706),
+                        hudBg = hudBg,
+                        hudBorder = hudBorder,
+                        textPrimary = textPrimary,
+                        testTag = "activity_coffee_button",
+                        onClick = { onTriggerActivity(CharacterActivity.COFFEE) },
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactActivityPill(
+                        label = "Berenang",
+                        icon = Icons.Rounded.Pool,
+                        accent = Color(0xFF06B6D4),
+                        hudBg = hudBg,
+                        hudBorder = hudBorder,
+                        textPrimary = textPrimary,
+                        testTag = "activity_swim_button",
+                        onClick = { onTriggerActivity(CharacterActivity.SWIMMING) },
+                    )
+                    CompactActivityPill(
+                        label = "Gosip",
+                        icon = Icons.Rounded.Forum,
+                        accent = Color(0xFF6366F1),
+                        hudBg = hudBg,
+                        hudBorder = hudBorder,
+                        textPrimary = textPrimary,
+                        testTag = "activity_gossip_button",
+                        onClick = onTriggerGossip,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
                 AnimatedVisibility(
                     visible = state.newsPanelExpanded,
                     enter = fadeIn() + slideInHorizontally { it / 2 },
@@ -805,7 +869,7 @@ fun OfficeHudScreen(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val floors = listOf(0 to "All", 1 to "L1", 2 to "L2", 3 to "L3")
+                        val floors = listOf(0 to "All", 1 to "L1", 2 to "L2")
                         floors.forEach { (floorNum, label) ->
                             val active = state.selectedFloor == floorNum
                             Box(
@@ -831,7 +895,7 @@ fun OfficeHudScreen(
                     }
                 }
 
-                // Zoom / Compass Camera Control Pill
+                // Zoom / Rotate / Compass Camera Control Pill
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = hudBg,
@@ -842,6 +906,17 @@ fun OfficeHudScreen(
                         modifier = Modifier.padding(horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        IconButton(
+                            onClick = { onRotateCamera(-90f) },
+                            modifier = Modifier.testTag("rotate_left_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RotateLeft,
+                                contentDescription = "Putar kamera ke kiri",
+                                tint = IndigoPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         IconButton(
                             onClick = { onZoomBy(-0.22f) },
                             modifier = Modifier.testTag("zoom_out_button"),
@@ -875,51 +950,118 @@ fun OfficeHudScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
+                        IconButton(
+                            onClick = { onRotateCamera(90f) },
+                            modifier = Modifier.testTag("rotate_right_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RotateRight,
+                                contentDescription = "Putar kamera ke kanan",
+                                tint = IndigoPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            // --- BOTTOM-RIGHT ACCOUNT MANAGER CTA PILL ---
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .minimumInteractiveComponentSize()
-                    .shadow(10.dp, RoundedCornerShape(22.dp))
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(IndigoPrimary, Color(0xFF7C3AED)),
-                        ),
-                    )
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.45f), Color.Transparent),
-                        ),
-                        shape = RoundedCornerShape(22.dp),
-                    )
-                    .clickable(onClick = onOpenManage)
-                    .padding(horizontal = 16.dp, vertical = 11.dp)
-                    .testTag("manage_accounts_button"),
+            // --- BOTTOM-RIGHT OBROLAN MUSE AI + ACCOUNT MANAGER CTA PILLS ---
+            Row(
+                modifier = Modifier.align(Alignment.BottomEnd),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = hudBg,
+                    border = BorderStroke(1.dp, glassBorderBrush),
+                    shadowElevation = 9.dp,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable(onClick = onOpenChat)
+                        .testTag("open_chat_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = "Kelola semua akun",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Kelola 10 Akun",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = Color.White,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Forum,
+                            contentDescription = "Buka obrolan Muse AI",
+                            tint = if (state.linkedMuseCount > 0) EmeraldOnline else IndigoPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Obrolan",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = textPrimary,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (state.linkedMuseCount > 0) EmeraldOnline.copy(alpha = 0.18f) else IndigoSoft,
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "${state.linkedMuseCount}/10",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (state.linkedMuseCount > 0) EmeraldOnline else IndigoPrimary,
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .shadow(10.dp, RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(IndigoPrimary, Color(0xFF7C3AED)),
+                            ),
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.45f), Color.Transparent),
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                        )
+                        .clickable(onClick = onOpenManage)
+                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                        .testTag("manage_accounts_button"),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = "Kelola semua akun",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Kelola 10 Akun",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = Color.White,
+                        )
+                    }
                 }
             }
 
@@ -1001,6 +1143,52 @@ private fun CompactSegmentChip(
     }
 }
 
+@Composable
+private fun CompactActivityPill(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    hudBg: Color,
+    hudBorder: Color,
+    textPrimary: Color,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = hudBg,
+        border = BorderStroke(1.dp, hudBorder),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = textPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 private fun zoneIcon(zone: OfficeZone): ImageVector = when (zone) {
     OfficeZone.SEMUA -> Icons.Rounded.GridView
     OfficeZone.COMMAND -> Icons.Rounded.Apartment
@@ -1009,6 +1197,7 @@ private fun zoneIcon(zone: OfficeZone): ImageVector = when (zone) {
     OfficeZone.LOBBY -> Icons.Rounded.MeetingRoom
     OfficeZone.KAFE -> Icons.Rounded.LocalCafe
     OfficeZone.KOLAM -> Icons.Rounded.Pool
+    OfficeZone.CHILL -> Icons.Rounded.Weekend
     OfficeZone.MUSIK -> Icons.Rounded.MusicNote
     OfficeZone.GAME -> Icons.Rounded.SportsEsports
 }
