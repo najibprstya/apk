@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
                         if (state.isSlotSleeping(slot.id)) {
                             viewModel.wakeSlot(slot)
                         } else {
-                            viewModel.openChatDialog(slot.id)
+                            launchSlot(slot)
                         }
                     },
                     onEditSlot = { slot -> viewModel.openSlotEditor(slot) },
@@ -140,7 +140,11 @@ class MainActivity : ComponentActivity() {
                         isNight = state.isNight,
                         clockText = state.clockText,
                         onSelectSlot = { viewModel.selectChatSlot(it) },
-                        onSendMessage = { slot, text -> viewModel.sendChatMessage(slot, text) },
+                        onSendMessage = { slot, text ->
+                            viewModel.recordOutgoingMusePrompt(slot, text)
+                            viewModel.dismissChatDialog()
+                            launchSlot(slot, initialPrompt = text)
+                        },
                         onLinkMuseAi = { slotId, handle, url -> viewModel.linkMuseAi(slotId, handle, url) },
                         onUnlinkMuseAi = { slotId -> viewModel.unlinkMuseAi(slotId) },
                         onClearChat = { slotId -> viewModel.clearChat(slotId) },
@@ -177,11 +181,14 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshNewsIfStale24h()
     }
 
-    private fun launchSlot(slot: AccountSlot) {
+    private fun launchSlot(slot: AccountSlot, initialPrompt: String? = null) {
         val targetUrl = BaseSlotActivity.normalizeMuseUrl(slot.url)
         val intent = Intent(this, slotActivityClass(slot.id)).apply {
             putExtra(BaseSlotActivity.EXTRA_SLOT_URL, targetUrl)
             putExtra(BaseSlotActivity.EXTRA_SLOT_NAME, slot.name)
+            if (!initialPrompt.isNullOrBlank()) {
+                putExtra(BaseSlotActivity.EXTRA_INITIAL_PROMPT, initialPrompt.trim())
+            }
         }
         slotActivityLauncher.launch(intent)
     }

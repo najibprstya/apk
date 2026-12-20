@@ -180,7 +180,7 @@ fun ChatSheetDialog(
                                 color = textMain,
                             )
                             Text(
-                                text = "$linkedCount/10 karakter terhubung • $clockText WIB",
+                                text = "Langsung ke https://muse.ai/ • $linkedCount/10 login • $clockText WIB",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                 color = if (linkedCount > 0) EmeraldOnline else textSub,
                             )
@@ -361,81 +361,82 @@ fun ChatSheetDialog(
 
                 // MAIN BODY: ALWAYS visible with generous room even in short landscape mode!
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (!activeSlot.museAiLinked) {
-                        LockedMuseAiGate(
-                            slot = activeSlot,
-                            showForm = showLinkForm,
-                            handleInput = handleInput,
-                            urlInput = urlInput,
-                            handleError = handleError,
-                            isNight = isNight,
-                            textMain = textMain,
-                            textSub = textSub,
-                            cardBg = cardBg,
-                            borderCol = borderCol,
-                            onShowFormChange = { showLinkForm = it },
-                            onHandleChange = {
-                                handleInput = it
-                                handleError = null
-                            },
-                            onUrlChange = { urlInput = it },
-                            onConfirmLink = {
-                                val cleaned = handleInput.trim()
-                                if (cleaned.length < 3) {
-                                    handleError = "Masukkan username atau email akun Muse AI Anda"
-                                } else {
-                                    onLinkMuseAi(activeSlot.id, cleaned, urlInput.trim().ifBlank { null })
-                                    showLinkForm = false
-                                }
-                            },
-                            onQuickUnlock = {
-                                onLinkMuseAi(activeSlot.id, activeSlot.museAiHandle.ifBlank { "muse.ai" }, null)
-                                showLinkForm = false
-                            },
-                            onOpenWebView = { onOpenSlotWebView(activeSlot) },
-                        )
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            if (messages.isEmpty() && !isSending) {
-                                item {
-                                    EmptyConnectedState(
-                                        slot = activeSlot,
-                                        textMain = textMain,
-                                        textSub = textSub,
-                                        cardBg = cardBg,
-                                        borderCol = borderCol,
-                                        onQuickPrompt = { prompt -> onSendMessage(activeSlot, prompt) },
-                                    )
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        item(key = "direct_muse_banner_${activeSlot.id}") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isNight) Color(0xFF1E293B) else Color(0xFFEEF2FF),
+                                border = BorderStroke(1.dp, IndigoPrimary.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Chat langsung ke akun Muse AI (${activeSlot.name})",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textMain,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "Pesan dibuka langsung di https://muse.ai/ milik slot ini (bukan Gemini).",
+                                            fontSize = 10.sp,
+                                            color = textSub,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { onOpenSlotWebView(activeSlot) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("direct_open_muse_button"),
+                                    ) {
+                                        Text(
+                                            text = "Buka Muse AI",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
                                 }
                             }
-                            items(messages, key = { it.id }) { msg ->
-                                ChatBubbleItem(
-                                    msg = msg,
+                        }
+                        if (messages.isEmpty()) {
+                            item {
+                                EmptyConnectedState(
                                     slot = activeSlot,
-                                    isNight = isNight,
                                     textMain = textMain,
                                     textSub = textSub,
                                     cardBg = cardBg,
                                     borderCol = borderCol,
+                                    onQuickPrompt = { prompt -> onSendMessage(activeSlot, prompt) },
                                 )
                             }
-                            if (isSending) {
-                                item(key = "streaming_${activeSlot.id}") {
-                                    StreamingBubbleItem(
-                                        slot = activeSlot,
-                                        text = streamingText,
-                                        cardBg = cardBg,
-                                        borderCol = borderCol,
-                                        textMain = textMain,
-                                        textSub = textSub,
-                                    )
-                                }
-                            }
+                        }
+                        items(messages.filter { !it.isError }, key = { it.id }) { msg ->
+                            ChatBubbleItem(
+                                msg = msg,
+                                slot = activeSlot,
+                                isNight = isNight,
+                                textMain = textMain,
+                                textSub = textSub,
+                                cardBg = cardBg,
+                                borderCol = borderCol,
+                            )
                         }
                     }
                 }
@@ -463,14 +464,10 @@ fun ChatSheetDialog(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        val isEmpty = !activeSlot.museAiLinked || draft.isEmpty()
+                        val isEmpty = draft.isEmpty()
                         if (isEmpty) {
                             Text(
-                                text = if (activeSlot.museAiLinked) {
-                                    "Kirim pesan ke ${activeSlot.name}..."
-                                } else {
-                                    "Aktifkan koneksi Muse AI di atas untuk mulai chat..."
-                                },
+                                text = "Tulis pesan untuk dibuka di Muse AI (${activeSlot.name})...",
                                 fontSize = 12.sp,
                                 color = textSub,
                                 maxLines = 1,
@@ -478,9 +475,9 @@ fun ChatSheetDialog(
                             )
                         }
                         BasicTextField(
-                            value = if (activeSlot.museAiLinked) draft else "",
-                            onValueChange = { if (activeSlot.museAiLinked) draft = it },
-                            enabled = activeSlot.museAiLinked && !isSending,
+                            value = draft,
+                            onValueChange = { draft = it },
+                            enabled = true,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 12.5.sp,
@@ -491,7 +488,7 @@ fun ChatSheetDialog(
                             keyboardActions = KeyboardActions(
                                 onSend = {
                                     val text = draft.trim()
-                                    if (activeSlot.museAiLinked && !isSending && text.isNotEmpty()) {
+                                    if (text.isNotEmpty()) {
                                         onSendMessage(activeSlot, text)
                                         draft = ""
                                     }
@@ -505,12 +502,14 @@ fun ChatSheetDialog(
                     Button(
                         onClick = {
                             val text = draft.trim()
-                            if (activeSlot.museAiLinked && !isSending && text.isNotEmpty()) {
+                            if (text.isNotEmpty()) {
                                 onSendMessage(activeSlot, text)
                                 draft = ""
+                            } else {
+                                onOpenSlotWebView(activeSlot)
                             }
                         },
-                        enabled = activeSlot.museAiLinked && !isSending && draft.isNotBlank(),
+                        enabled = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IndigoPrimary,
@@ -519,20 +518,12 @@ fun ChatSheetDialog(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                         modifier = Modifier.testTag("chat_send_button"),
                     ) {
-                        if (isSending) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (activeSlot.museAiLinked) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Lock,
-                                contentDescription = "Kirim pesan",
-                                tint = if (activeSlot.museAiLinked && draft.isNotBlank()) Color.White else textSub,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = if (draft.isNotBlank()) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.OpenInNew,
+                            contentDescription = if (draft.isNotBlank()) "Kirim ke Muse AI" else "Buka Muse AI",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp),
+                        )
                     }
                 }
             }

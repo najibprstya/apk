@@ -1143,19 +1143,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun sendChatMessage(slot: AccountSlot, rawText: String) {
+    fun recordOutgoingMusePrompt(slot: AccountSlot, rawText: String) {
         val userText = rawText.trim()
         if (userText.isEmpty()) return
-        // Strict account gate: refuse sending unless connected to Muse AI
-        if (!slot.museAiLinked) {
-            _uiState.update {
-                it.copy(wakingToast = "Hubungkan ${slot.name} ke akun Muse AI dulu untuk mengobrol.")
-            }
-            scheduleToastClear()
-            return
-        }
-        if (_uiState.value.sendingChatSlotId != null) return
-
         val now = System.currentTimeMillis()
         val timeText = _uiState.value.clockText
         val priorHistory = _uiState.value.chatMessagesBySlot[slot.id].orEmpty()
@@ -1169,86 +1159,17 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         )
         val updatedWithUser = priorHistory + userMsg
         ChatPrefsRepository.saveMessages(getApplication(), slot.id, updatedWithUser)
-
-        val weatherLabel = _uiState.value.weatherMode.label
-        val latestHeadline = _uiState.value.currentHeadline?.title
-
         _uiState.update { state ->
             state.copy(
                 chatMessagesBySlot = state.chatMessagesBySlot + (slot.id to updatedWithUser),
-                streamingChatTextBySlot = state.streamingChatTextBySlot + (slot.id to ""),
-                sendingChatSlotId = slot.id,
+                streamingChatTextBySlot = state.streamingChatTextBySlot - slot.id,
+                sendingChatSlotId = null,
             )
         }
+    }
 
-        viewModelScope.launch {
-            try {
-                val fullReply = MuseAiChatService.sendMessageStream(
-                    slot = slot,
-                    priorHistory = priorHistory,
-                    userMessage = userText,
-                    clockText = timeText,
-                    weatherLabel = weatherLabel,
-                    latestHeadline = latestHeadline,
-                    onDelta = { accumulated ->
-                        _uiState.update { state ->
-                            state.copy(
-                                streamingChatTextBySlot = state.streamingChatTextBySlot + (slot.id to accumulated),
-                            )
-                        }
-                    },
-                ).trim()
-
-                if (fullReply.isNotBlank()) {
-                    val replyTime = System.currentTimeMillis()
-                    val aiMsg = ChatMessage(
-                        id = UUID.randomUUID().toString(),
-                        slotId = slot.id,
-                        isFromUser = false,
-                        text = fullReply,
-                        timestampText = _uiState.value.clockText,
-                        timestampMs = replyTime,
-                    )
-                    val finalList = (_uiState.value.chatMessagesBySlot[slot.id].orEmpty()) + aiMsg
-                    ChatPrefsRepository.saveMessages(getApplication(), slot.id, finalList)
-
-                    val previewBubble = if (fullReply.length > 96) {
-                        fullReply.take(93).trimEnd() + "..."
-                    } else {
-                        fullReply
-                    }
-
-                    _uiState.update { state ->
-                        state.copy(
-                            chatMessagesBySlot = state.chatMessagesBySlot + (slot.id to finalList),
-                            streamingChatTextBySlot = state.streamingChatTextBySlot - slot.id,
-                            sendingChatSlotId = null,
-                            activeBubbles = state.activeBubbles + (
-                                slot.id to CharacterBubble(
-                                    slotId = slot.id,
-                                    text = previewBubble,
-                                    tag = "MUSE AI",
-                                    kind = BubbleKind.REPLY,
-                                    shownAtMs = replyTime,
-                                    durationMs = 7_500L,
-                                )
-                            ),
-                            activeBubbleSlotId = slot.id,
-                        )
-                    }
-                } else {
-                    appendChatError(slot.id, "Respons AI kosong. Silakan coba kirim ulang.")
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e("OfficeViewModel", "Muse AI chat timed out", e)
-                appendChatError(slot.id, "Koneksi ke AI melebihi batas waktu. Coba kirim lagi ya.")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("OfficeViewModel", "Muse AI chat failed", e)
-                appendChatError(slot.id, e.localizedMessage ?: "Gagal menghubungi layanan AI. Periksa koneksi internet.")
-            }
-        }
+    fun sendChatMessage(slot: AccountSlot, rawText: String) {
+        recordOutgoingMusePrompt(slot, rawText)
     }
 
     private fun appendChatError(slotId: Int, errorText: String) {

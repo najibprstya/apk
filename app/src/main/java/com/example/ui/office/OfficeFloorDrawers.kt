@@ -55,6 +55,10 @@ object OfficeFloorPlan {
     // Expansive 3x-scale, spacious, completely roofless 2-floor campus with wide corridors between rooms!
     const val BASE_W = 21.6f
     const val BASE_D = 25.6f
+    const val WORLD_X_MIN = -5.6f
+    const val WORLD_X_MAX = BASE_W + 8.6f // right at the outer edge of the road + boulevard strip
+    const val WORLD_Y_MIN = -3.8f
+    const val WORLD_Y_MAX = BASE_D + 3.8f
     const val SLAB_H = 0.18f
     const val L1_Z = 0.0f
     const val L2_Z = 2.65f
@@ -703,9 +707,9 @@ fun DrawScope.drawFloor2(
     val top = z + OfficeFloorPlan.SLAB_H
     val h = OfficeFloorPlan.WALL_H
 
-    // Floor 2 elevated slab + open skywalk glass railings along X = 9.56f
+    // Floor 2 elevated slab + open skywalk glass railings along X = 9.56f (open doorway gap at Y=16.65..17.85 for stairs!)
     drawIsoBeveledSlab(cam, 0f, 0f, z, 9.6f, OfficeFloorPlan.BASE_D, OfficeFloorPlan.SLAB_H, Color(0xFFFAF9F7), Color(0xFFE5E4DE), Color(0xFFCCCBC4), drawOverhangAo = true)
-    listOf(0.2f to 5.4f, 5.8f to 6.0f, 12.2f to 6.2f, 18.8f to 6.6f).forEach { (ry, rlen) ->
+    listOf(0.2f to 5.4f, 5.8f to 6.0f, 12.2f to 4.4f, 18.0f to 7.4f).forEach { (ry, rlen) ->
         drawIsoGlassPartition(cam, 9.56f, ry, top, 0f, rlen, 0.64f, isAlongX = false, tint = Color(0x36CBE5F7))
     }
 
@@ -836,10 +840,21 @@ fun DrawScope.drawFloor1(
     drawIsoWallBannerText(cam, 9.80f, 2.5f, top + 1.15f, "SERVER LAB", Color(0xFF059669), isLeftWall = false, sizeFactor = 0.21f)
 
     drawWallDisplay(cam, 9.74f, 19.3f, top + 0.30f, width = 4.5f, height = 0.72f, bgColor = Color(0xFF0F1752), accentColor = Color(0xFF38BDF8), timeSec = timeSec)
-    drawWallDisplay(cam, 9.74f, 13.0f, top + 0.42f, width = 2.0f, height = 0.66f, bgColor = Color(0xFF831843), accentColor = Color(0xFFF472B6), timeSec = timeSec)
+    drawWallDisplay(cam, 9.74f, 13.1f, top + 0.42f, width = 2.0f, height = 0.66f, bgColor = Color(0xFF831843), accentColor = Color(0xFFF472B6), timeSec = timeSec)
 
-    // Staircase up to Floor 2 Skywalk (cleanly separated from Kamar Mandi!)
-    drawIsoStaircase(cam, 9.85f, 12.05f, top, OfficeFloorPlan.L2_Z + OfficeFloorPlan.SLAB_H, 0.95f, 3.15f, steps = 10, alongX = false, reverse = true)
+    // Grand staircase ascending directly from Floor 1 Atrium (X=13.80) straight up-left to Floor 2 Skywalk doorway (X=9.60, Y=16.70..17.78)!
+    drawIsoStaircase(
+        cam = cam,
+        x = 9.58f,
+        y = 16.70f,
+        zBottom = top,
+        zTop = OfficeFloorPlan.L2_Z + OfficeFloorPlan.SLAB_H,
+        width = 1.08f,
+        length = 4.22f,
+        steps = 11,
+        alongX = true,
+        reverse = true,
+    )
 
     // --- KAMAR MANDI / TOILET (Spacious standalone restroom X=11.20..14.40, Y=11.95..16.55) ---
     drawToiletRoom(cam, top + 0.02f, selectedZone == OfficeZone.TOILET, timeSec)
@@ -926,46 +941,6 @@ fun DrawScope.drawFloor1(
     drawIsoUmbrella(cam, 20.20f, 7.45f, top + 0.02f, Color(0xFF0284C7))
 
     chars.sortedBy { cam.depthOf(it.x, it.y) }.forEach { renderChar(it) }
-}
-
-/**
- * Signature slender crystal-clear Glass Elevator Shaft standing cleanly beside the grand staircase between L1 and L2!
- */
-fun DrawScope.drawGlassElevatorShaft(
-    cam: IsoCamera,
-    timeSec: Float,
-    maxFloorZ: Float,
-) {
-    val ex = 9.85f
-    val ey = 15.55f
-    val ew = 0.95f
-    val ed = 0.95f
-    val baseZ = OfficeFloorPlan.L1_Z + OfficeFloorPlan.SLAB_H
-    val shaftTop = maxFloorZ.coerceAtLeast(OfficeFloorPlan.L1_Z + 1.6f)
-
-    drawIsoGlassPartition(cam, ex, ey + ed, baseZ, ew, 0f, shaftTop - baseZ, isAlongX = true, tint = Color(0x40CBE5F7))
-    drawIsoGlassPartition(cam, ex + ew, ey, baseZ, 0f, ed, shaftTop - baseZ, isAlongX = false, tint = Color(0x40CBE5F7))
-
-    val steel = Color(0xFF64748B).applyMood(cam)
-    listOf(ex to ey, ex + ew to ey, ex + ew to ey + ed, ex to ey + ed).forEach { (cx, cy) ->
-        drawLine(steel, cam.project(cx, cy, baseZ), cam.project(cx, cy, shaftTop), strokeWidth = 1.8f)
-    }
-
-    val travel = (sin(timeSec * 0.65).toFloat() * 0.5f + 0.5f)
-    val cabZ = baseZ + 0.04f + travel * (shaftTop - 1.35f).coerceAtLeast(0.1f)
-    drawIsoBox(
-        cam = cam,
-        x = ex + 0.09f, y = ey + 0.09f, z = cabZ,
-        dx = ew - 0.18f, dy = ed - 0.18f, dz = 0.88f,
-        topColor = Color(0xFFCBD5E1),
-        leftColor = Color(0x90E0F2FE),
-        rightColor = Color(0x80BAE6FD),
-        strokeColor = Color(0xAA475569),
-    )
-    if (cam.isNight) {
-        val gc = cam.project(ex + ew * 0.5f, ey + ed * 0.5f, cabZ + 0.44f)
-        drawCircle(Color(0xFFFEF08A).copy(alpha = 0.34f * cam.alpha), radius = cam.unit * 0.72f, center = gc)
-    }
 }
 
 /**

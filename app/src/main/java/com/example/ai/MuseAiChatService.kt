@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.data.AccountSlot
 import com.example.data.ChatMessage
@@ -113,6 +114,7 @@ object MuseAiChatService {
     }
 
     suspend fun sendMessageStream(
+        context: Context,
         slot: AccountSlot,
         priorHistory: List<ChatMessage>,
         userMessage: String,
@@ -121,6 +123,11 @@ object MuseAiChatService {
         latestHeadline: String?,
         onDelta: (accumulatedText: String) -> Unit,
     ): String {
+        if (!ensureFirebaseInitialized(context)) {
+            throw IllegalStateException(
+                "Layanan Firebase AI belum aktif di APK ini. Pastikan konfigurasi Firebase (google-services.json) sudah terpasang lalu bangun ulang aplikasinya."
+            )
+        }
         val primary by lazy {
             createModel(
                 modelName = "gemini-4-hydrogen",

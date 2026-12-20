@@ -61,54 +61,70 @@ fun DrawScope.drawParkBackgroundGrounds(
     val bd = OfficeFloorPlan.BASE_D
     val groundZ = -0.22f
 
-    // 1. Expansive continuous isometric meadow turf plane anchored firmly into the Earth
+    val wx0 = OfficeFloorPlan.WORLD_X_MIN
+    val wx1 = OfficeFloorPlan.WORLD_X_MAX
+    val wy0 = OfficeFloorPlan.WORLD_Y_MIN
+    val wy1 = OfficeFloorPlan.WORLD_Y_MAX
+
+    // 1. Finite manicured grass diorama island ending cleanly right past the road edge (NO endless void!)
     val meadowBase = (if (isRain) Color(0xFF3E6837) else Color(0xFF538E45)).applyMood(cam)
     val meadowStripe = (if (isRain) Color(0xFF385E31) else Color(0xFF4B843E)).applyMood(cam)
-    drawIsoQuad(
-        cam.project(-36f, -36f, groundZ),
-        cam.project(bw + 36f, -36f, groundZ),
-        cam.project(bw + 36f, bd + 36f, groundZ),
-        cam.project(-36f, bd + 36f, groundZ),
-        fill = meadowBase,
+    drawIsoBeveledSlab(
+        cam = cam,
+        x = wx0,
+        y = wy0,
+        z = groundZ - 0.56f,
+        dx = wx1 - wx0,
+        dy = wy1 - wy0,
+        dz = 0.56f,
+        topColor = meadowBase,
+        leftColor = Color(0xFF6B5340),
+        rightColor = Color(0xFF503D2E),
+        drawOverhangAo = false,
     )
 
-    // Subtle mowed lawn strips giving scale and grounded depth around the campus
-    for (si in -4..7) {
-        val sy0 = si * 4.2f - 4f
-        val sy1 = sy0 + 2.1f
-        drawIsoQuad(
-            cam.project(-18f, sy0, groundZ + 0.002f),
-            cam.project(bw + 22f, sy0, groundZ + 0.002f),
-            cam.project(bw + 22f, sy1, groundZ + 0.002f),
-            cam.project(-18f, sy1, groundZ + 0.002f),
-            fill = meadowStripe,
-        )
+    // Subtle mowed lawn strips strictly within the finite campus ground
+    var si = 0
+    var sy0 = wy0 + 0.6f
+    while (sy0 < wy1 - 0.8f) {
+        val sy1 = (sy0 + 1.9f).coerceAtMost(wy1 - 0.3f)
+        if (si % 2 == 0) {
+            drawIsoQuad(
+                cam.project(wx0 + 0.08f, sy0, groundZ + 0.002f),
+                cam.project(wx1 - 0.08f, sy0, groundZ + 0.002f),
+                cam.project(wx1 - 0.08f, sy1, groundZ + 0.002f),
+                cam.project(wx0 + 0.08f, sy1, groundZ + 0.002f),
+                fill = meadowStripe,
+            )
+        }
+        sy0 += 2.1f
+        si++
     }
 
-    // 2. Paved entrance avenue & asphalt access street running past the front entrance!
+    // 2. Paved entrance avenue & asphalt access street running strictly to the ends of the diorama!
     val asphaltCol = (if (isRain) Color(0xFF2B3442) else Color(0xFF374151)).applyMood(cam)
     val curbCol = (if (isRain) Color(0xFF94A3B8) else Color(0xFFCBD5E1)).applyMood(cam)
     val roadX0 = bw + 3.2f
     val roadX1 = bw + 6.8f
     drawIsoQuad(
-        cam.project(roadX0 - 0.18f, -16f, groundZ + 0.005f),
-        cam.project(roadX1 + 0.18f, -16f, groundZ + 0.005f),
-        cam.project(roadX1 + 0.18f, bd + 18f, groundZ + 0.005f),
-        cam.project(roadX0 - 0.18f, bd + 18f, groundZ + 0.005f),
+        cam.project(roadX0 - 0.18f, wy0 + 0.02f, groundZ + 0.005f),
+        cam.project(roadX1 + 0.18f, wy0 + 0.02f, groundZ + 0.005f),
+        cam.project(roadX1 + 0.18f, wy1 - 0.02f, groundZ + 0.005f),
+        cam.project(roadX0 - 0.18f, wy1 - 0.02f, groundZ + 0.005f),
         fill = curbCol,
     )
     drawIsoQuad(
-        cam.project(roadX0, -16f, groundZ + 0.008f),
-        cam.project(roadX1, -16f, groundZ + 0.008f),
-        cam.project(roadX1, bd + 18f, groundZ + 0.008f),
-        cam.project(roadX0, bd + 18f, groundZ + 0.008f),
+        cam.project(roadX0, wy0 + 0.06f, groundZ + 0.008f),
+        cam.project(roadX1, wy0 + 0.06f, groundZ + 0.008f),
+        cam.project(roadX1, wy1 - 0.06f, groundZ + 0.008f),
+        cam.project(roadX0, wy1 - 0.06f, groundZ + 0.008f),
         fill = asphaltCol,
     )
-    // Dashed center lane markings along the road
+    // Dashed center lane markings strictly along the finite road length
     val laneCol = Color(0xFFFDE047).copy(alpha = 0.78f * cam.alpha).applyMood(cam)
-    for (li in -5..10) {
-        val ly0 = li * 2.6f
-        val ly1 = ly0 + 1.3f
+    var ly0 = wy0 + 0.8f
+    while (ly0 < wy1 - 1.2f) {
+        val ly1 = (ly0 + 1.25f).coerceAtMost(wy1 - 0.5f)
         val cx = (roadX0 + roadX1) * 0.5f
         drawIsoQuad(
             cam.project(cx - 0.07f, ly0, groundZ + 0.011f),
@@ -117,6 +133,7 @@ fun DrawScope.drawParkBackgroundGrounds(
             cam.project(cx - 0.07f, ly1, groundZ + 0.011f),
             fill = laneCol,
         )
+        ly0 += 2.6f
     }
 
     // Crisp zebra pedestrian crossing & tiled arrival plaza directly connecting road -> Lobby stairs!
@@ -164,16 +181,16 @@ fun DrawScope.drawParkBackgroundGrounds(
     val lawnLeft = Color(0xFF3B6E2B)
     val lawnRight = Color(0xFF2F5B22)
 
-    // 4.5. Realistic wind-swaying meadow grass tufts, clover patches & wildflowers across Earth terrain
+    // 4.5. Realistic wind-swaying meadow grass tufts, clover patches & wildflowers within finite diorama
     drawRealisticGrassPatch(
         cam = cam,
-        xMin = -11f, xMax = bw + 13.5f,
-        yMin = -11f, yMax = bd + 13.5f,
+        xMin = wx0 + 0.35f, xMax = wx1 - 0.35f,
+        yMin = wy0 + 0.35f, yMax = wy1 - 0.35f,
         z = groundZ,
-        tuftCount = 195,
+        tuftCount = 135,
         timeSec = timeSec,
         isRain = isRain,
-        bladeHeightScale = 1.18f,
+        bladeHeightScale = 1.15f,
         includeFlowers = true,
         seedOffset = 101,
         skipRegion = { gx, gy ->
@@ -195,24 +212,22 @@ fun DrawScope.drawParkBackgroundGrounds(
 
     // 6. Towering realistic multi-species park grove trees rooted firmly on the meadow terrain (depth-sorted!)
     val bgTrees = buildList {
-        // Rear woodland grove behind the 2-story campus (mature towering Trembesi, Cypress, Banyan & Ketapang)
-        add(TreePlacement(-4.5f, 1.8f, groundZ + 0.01f, 2.05f, 0))
-        add(TreePlacement(-5.5f, 7.6f, groundZ + 0.01f, 2.45f, 1))
-        add(TreePlacement(-4.7f, 13.4f, groundZ + 0.01f, 2.30f, 2))
-        add(TreePlacement(-5.6f, 19.4f, groundZ + 0.01f, 2.52f, 3))
-        add(TreePlacement(-4.4f, 24.8f, groundZ + 0.01f, 2.12f, 0))
-        add(TreePlacement(-8.2f, 5.0f, groundZ + 0.01f, 2.65f, 3))
-        add(TreePlacement(-8.4f, 16.5f, groundZ + 0.01f, 2.58f, 0))
+        // Rear woodland grove tightly framing the 2-story campus inside the finite ground
+        add(TreePlacement(-3.4f, 1.8f, groundZ + 0.01f, 2.00f, 0))
+        add(TreePlacement(-4.2f, 7.6f, groundZ + 0.01f, 2.35f, 1))
+        add(TreePlacement(-3.6f, 13.4f, groundZ + 0.01f, 2.22f, 2))
+        add(TreePlacement(-4.2f, 19.4f, groundZ + 0.01f, 2.42f, 3))
+        add(TreePlacement(-3.5f, 24.4f, groundZ + 0.01f, 2.05f, 0))
 
-        // North & South outer park avenue giants framing the 3x larger building
+        // North & South outer park avenue giants inside finite bounds
         listOf(
-            3.2f to 2.05f,
-            9.8f to 2.38f,
-            16.8f to 2.22f,
-            22.4f to 2.45f,
+            3.2f to 2.00f,
+            9.8f to 2.30f,
+            16.8f to 2.15f,
+            22.4f to 2.36f,
         ).forEachIndexed { idx, (tx, sc) ->
-            add(TreePlacement(tx, -3.9f, groundZ + 0.01f, sc, (idx + 1) % 4))
-            add(TreePlacement(tx + 0.6f, bd + 4.1f, groundZ + 0.01f, sc * 0.96f, (idx + 2) % 4))
+            add(TreePlacement(tx, -2.5f, groundZ + 0.01f, sc, (idx + 1) % 4))
+            add(TreePlacement(tx + 0.4f, bd + 2.5f, groundZ + 0.01f, sc * 0.96f, (idx + 2) % 4))
         }
 
         // Elevated planter border ornamental & shade trees around rear, north, and south edges
@@ -282,21 +297,20 @@ fun DrawScope.drawParkForeground(
         listOf(3.4f, 9.6f, 16.0f, 20.6f).forEachIndexed { idx, tx ->
             add(FgTree(tx, bd + 0.48f, 0.09f, 1.10f + (idx % 2) * 0.18f, (idx + 1) % 4))
         }
-        // Mature towering boulevard trees across the street (positioned clear of crosswalk & billboard)
-        add(FgTree(bw + 8.6f, 3.2f, groundZ + 0.01f, 2.15f, 0))
-        add(FgTree(bw + 8.8f, 9.8f, groundZ + 0.01f, 2.38f, 2))
-        add(FgTree(bw + 8.5f, 15.8f, groundZ + 0.01f, 1.98f, 1))
-        add(FgTree(bw + 8.9f, 26.8f, groundZ + 0.01f, 2.42f, 3))
-        add(FgTree(bw + 11.4f, 21.5f, groundZ + 0.01f, 2.28f, 0))
+        // Mature towering boulevard trees neatly along the far curb edge (ending with the road!)
+        add(FgTree(bw + 7.95f, 2.6f, groundZ + 0.01f, 1.98f, 0))
+        add(FgTree(bw + 8.05f, 9.4f, groundZ + 0.01f, 2.18f, 2))
+        add(FgTree(bw + 7.90f, 15.2f, groundZ + 0.01f, 1.88f, 1))
+        add(FgTree(bw + 8.05f, 26.2f, groundZ + 0.01f, 2.22f, 3))
 
         // Animated Roadside LED Billboard ("Museng Clone / By Griez")
         add(FgBillboard(bw + 6.95f, 18.8f))
 
         // Realistic cobra-head streetlamps along both curbs of the campus avenue
-        listOf(-3.8f, 2.8f, 9.6f, 17.2f, 24.8f).forEach { ly ->
+        listOf(-2.4f, 3.8f, 10.2f, 17.2f, 24.4f).forEach { ly ->
             add(FgStreetLamp(bw + 2.86f, ly, armDirX = 1f))
         }
-        listOf(-0.6f, 6.2f, 13.5f, 25.6f, 30.8f).forEach { ly ->
+        listOf(-0.4f, 6.2f, 13.5f, 22.0f, 27.6f).forEach { ly ->
             add(FgStreetLamp(bw + 7.14f, ly, armDirX = -1f))
         }
     }

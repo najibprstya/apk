@@ -97,6 +97,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var isPageLoading by mutableStateOf(true)
     private var loadErrorMsg by mutableStateOf<String?>(null)
     private var isLinked by mutableStateOf(false)
+    private var pendingPrompt: String? = null
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -159,6 +160,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         currentTitle = slotName
         currentUrl = startUrl
         isLinked = SlotPrefsRepository.isCrossProcessLinked(this, slot)
+        pendingPrompt = intent.getStringExtra(EXTRA_INITIAL_PROMPT)?.trim()?.takeIf { it.isNotEmpty() }
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -412,6 +414,11 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     } else if (hasChat || hasCookie) {
                                                         markSlotLinked("muse.ai")
                                                     }
+                                                }
+                                                val promptToFill = pendingPrompt
+                                                if (!promptToFill.isNullOrBlank()) {
+                                                    pendingPrompt = null
+                                                    fillPromptIntoMuseWebView(view, promptToFill)
                                                 }
                                             }
                                         }
@@ -684,11 +691,46 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun fillPromptIntoMuseWebView(view: WebView?, prompt: String) {
+        if (view == null) return
+        val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Pesan Muse AI", prompt))
+        val quoted = org.json.JSONObject.quote(prompt)
+        val js = """
+            (function(){
+              var text = $quoted;
+              var tries = 0;
+              function applyPrompt(){
+                tries++;
+                var el = document.querySelector('textarea, [contenteditable="true"], input[type="text"]');
+                if (!el) {
+                  if (tries < 12) setTimeout(applyPrompt, 450);
+                  return;
+                }
+                el.focus();
+                if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+                  var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                  var setter = Object.getOwnPropertyDescriptor(proto, 'value');
+                  if (setter && setter.set) setter.set.call(el, text); else el.value = text;
+                } else {
+                  el.textContent = text;
+                }
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              setTimeout(applyPrompt, 350);
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js, null)
+        Toast.makeText(this, "Pesan siap di kolom Muse AI (juga disalin ke clipboard)", Toast.LENGTH_SHORT).show()
+    }
+
     companion object {
         const val EXTRA_SLOT_URL = "slot_url"
         const val EXTRA_SLOT_NAME = "slot_name"
         const val EXTRA_SLOT_ID = "slot_id"
         const val EXTRA_MUSE_LINKED = "muse_linked"
+        const val EXTRA_INITIAL_PROMPT = "initial_prompt"
         const val MUSE_HOME_URL = "https://muse.ai/"
 
         fun normalizeMuseUrl(url: String): String {

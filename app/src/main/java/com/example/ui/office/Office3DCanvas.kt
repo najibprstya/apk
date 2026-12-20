@@ -99,6 +99,39 @@ fun Office3DCanvas(
 
     fun baseUnitFor(size: IntSize): Float = min(size.width / 24.5f, size.height / 17.5f)
 
+    fun clampPanToWorld(pan: Offset, zoom: Float, size: IntSize, yaw: Float): Offset {
+        if (size.width == 0 || size.height == 0) return Offset.Zero
+        val unit = baseUnitFor(size) * zoom
+        val c = cos(yaw.toDouble()).toFloat()
+        val s = sin(yaw.toDouble()).toFloat()
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        val xs = floatArrayOf(OfficeFloorPlan.WORLD_X_MIN, OfficeFloorPlan.WORLD_X_MAX)
+        val ys = floatArrayOf(OfficeFloorPlan.WORLD_Y_MIN, OfficeFloorPlan.WORLD_Y_MAX)
+        for (wx in xs) {
+            for (wy in ys) {
+                val dx = wx - pivotX
+                val dy = wy - pivotY
+                val rx = dx * c - dy * s
+                val ry = dx * s + dy * c
+                val sx = (rx - ry) * 0.866f * unit
+                val sy = (rx + ry) * 0.46f * unit
+                if (sx < minX) minX = sx
+                if (sx > maxX) maxX = sx
+                if (sy < minY) minY = sy
+                if (sy > maxY) maxY = sy
+            }
+        }
+        val maxPanX = maxOf(0f, (maxX - minX) * 0.5f - size.width * 0.34f).coerceAtMost(size.width * 0.68f * zoom)
+        val maxPanY = maxOf(0f, (maxY - minY) * 0.5f - size.height * 0.34f).coerceAtMost(size.height * 0.58f * zoom)
+        return Offset(
+            pan.x.coerceIn(-maxPanX, maxPanX),
+            pan.y.coerceIn(-maxPanY, maxPanY),
+        )
+    }
+
     // Handle discrete camera commands from zone sidebar, floor switcher, activity buttons, zoom +/-, compass reset
     LaunchedEffect(state.cameraCommand?.seq, viewport) {
         val cmd = state.cameraCommand ?: return@LaunchedEffect
@@ -106,8 +139,9 @@ fun Office3DCanvas(
         val baseUnit = baseUnitFor(viewport)
         when {
             cmd.zoomDelta != 0f -> {
-                targetZoom = (userZoom + cmd.zoomDelta).coerceIn(0.42f, 2.75f)
-                targetPan = userPan
+                val z = (userZoom + cmd.zoomDelta).coerceIn(0.62f, 2.75f)
+                targetZoom = z
+                targetPan = clampPanToWorld(userPan, z, viewport, yawRad)
                 animatingCamera = true
             }
             cmd.reset -> {
@@ -116,12 +150,12 @@ fun Office3DCanvas(
                 animatingCamera = true
             }
             cmd.centerX == 0f && cmd.centerY == 0f -> {
-                targetZoom = cmd.zoom.coerceIn(0.42f, 2.75f)
+                targetZoom = cmd.zoom.coerceIn(0.62f, 2.75f)
                 targetPan = Offset.Zero
                 animatingCamera = true
             }
             else -> {
-                val z = cmd.zoom.coerceIn(0.55f, 2.55f)
+                val z = cmd.zoom.coerceIn(0.65f, 2.55f)
                 val dx = cmd.centerX - pivotX
                 val dy = cmd.centerY - pivotY
                 val c = cos(yawRad.toDouble()).toFloat()
@@ -131,7 +165,7 @@ fun Office3DCanvas(
                 val screenOffX = (rx - ry) * 0.866f * baseUnit * z
                 val screenOffY = (rx + ry) * 0.46f * baseUnit * z
                 targetZoom = z
-                targetPan = Offset(-screenOffX * 0.82f, -screenOffY * 0.76f)
+                targetPan = clampPanToWorld(Offset(-screenOffX * 0.82f, -screenOffY * 0.76f), z, viewport, yawRad)
                 animatingCamera = true
             }
         }
@@ -196,18 +230,22 @@ fun Office3DCanvas(
 
                 if (animatingCamera) {
                     val lerpT = (dt * 7.5f).coerceIn(0f, 1f)
-                    userPan = Offset(
+                    val nextZoom = userZoom + (targetZoom - userZoom) * lerpT
+                    val nextPan = Offset(
                         userPan.x + (targetPan.x - userPan.x) * lerpT,
                         userPan.y + (targetPan.y - userPan.y) * lerpT,
                     )
-                    userZoom += (targetZoom - userZoom) * lerpT
+                    userZoom = nextZoom
+                    userPan = clampPanToWorld(nextPan, nextZoom, viewport, yawRad)
                     if (hypot(targetPan.x - userPan.x, targetPan.y - userPan.y) < 1f &&
                         abs(targetZoom - userZoom) < 0.005f
                     ) {
-                        userPan = targetPan
                         userZoom = targetZoom
+                        userPan = clampPanToWorld(targetPan, targetZoom, viewport, yawRad)
                         animatingCamera = false
                     }
+                } else if (viewport.width > 0 && viewport.height > 0) {
+                    userPan = clampPanToWorld(userPan, userZoom, viewport, yawRad)
                 }
 
                 var billiardWalkIdx = 0
@@ -517,13 +555,9 @@ fun Office3DCanvas(
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     animatingCamera = false
-                    userZoom = (userZoom * zoom).coerceIn(0.42f, 2.75f)
-                    val maxPanX = size.width * 1.65f * userZoom
-                    val maxPanY = size.height * 1.45f * userZoom
-                    userPan = Offset(
-                        (userPan.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                        (userPan.y + pan.y).coerceIn(-maxPanY, maxPanY),
-                    )
+                    val nextZoom = (userZoom * zoom).coerceIn(0.62f, 2.75f)
+                    userZoom = nextZoom
+                    userPan = clampPanToWorld(userPan + pan, nextZoom, size, yawRad)
                 }
             }
             .pointerInput(state.slots, state.selectedFloor, userZoom, userPan, animatedYawDeg) {
@@ -692,18 +726,14 @@ fun Office3DCanvas(
         val viewingFromBack = cos(yawRad.toDouble()) < 0.0
         drawParkBackgroundGrounds(cam1, timeSec, weather)
 
-        val elevTop = if (state.selectedFloor == 1) OfficeFloorPlan.L1_Z + 1.72f else OfficeFloorPlan.L2_Z + 1.72f
-
         // Yaw-aware 2-floor depth sort so orbiting 180° behind the campus stays 100% solid!
         if (viewingFromBack) {
             drawParkForeground(cam1, timeSec, weather)
             drawFloor1(cam1Eff, state.selectedZone, timeSec, weather, simCharsByFloor[1].orEmpty()) { renderCharOn(cam1Eff, it) }
-            drawGlassElevatorShaft(cam1, timeSec, maxFloorZ = elevTop)
             drawFloor2(cam2Eff, state.selectedZone, timeSec, simCharsByFloor[2].orEmpty()) { renderCharOn(cam2Eff, it) }
         } else {
             drawFloor2(cam2Eff, state.selectedZone, timeSec, simCharsByFloor[2].orEmpty()) { renderCharOn(cam2Eff, it) }
             drawFloor1(cam1Eff, state.selectedZone, timeSec, weather, simCharsByFloor[1].orEmpty()) { renderCharOn(cam1Eff, it) }
-            drawGlassElevatorShaft(cam1, timeSec, maxFloorZ = elevTop)
             drawParkForeground(cam1, timeSec, weather)
         }
 

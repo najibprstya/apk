@@ -893,7 +893,13 @@ fun DrawScope.drawIsoStaircase(
     reverse: Boolean = false,
 ) {
     val dz = (zTop - zBottom) / steps
-    for (i in 0 until steps) {
+    val stepIndices = (0 until steps).sortedBy { i ->
+        val t = (i + 0.5f) / steps
+        val cx = if (alongX) x + length * t else x + width * 0.5f
+        val cy = if (alongX) y + width * 0.5f else y + length * t
+        cam.depthOf(cx, cy)
+    }
+    stepIndices.forEach { i ->
         val t = i.toFloat() / steps
         val heightIdx = if (reverse) (steps - i) else (i + 1)
         val sx = if (alongX) x + length * t else x
@@ -907,18 +913,54 @@ fun DrawScope.drawIsoStaircase(
             topColor = Color(0xFFF6F5F2),
             leftColor = Color(0xFFE5E4DE),
             rightColor = Color(0xFFD0CFC8),
-            strokeColor = Color(0x200F172A),
+            strokeColor = Color(0x220F172A),
             strokeWidth = 0.65f,
         )
     }
-    // Crisp steel handrail along outer edge
-    val hx0 = if (alongX) x else x + width - 0.04f
-    val hy0 = if (alongX) y + width - 0.04f else y
-    val hx1 = if (alongX) x + length else x + width - 0.04f
-    val hy1 = if (alongX) y + width - 0.04f else y + length
-    val hz0 = if (reverse) zTop + 0.36f else zBottom + 0.36f
-    val hz1 = if (reverse) zBottom + 0.36f else zTop + 0.36f
-    drawLine(Color(0xFF64748B).applyMood(cam), cam.project(hx0, hy0, hz0), cam.project(hx1, hy1, hz1), strokeWidth = 1.4f, cap = StrokeCap.Round)
+
+    // Grounded architectural steel handrail + vertical balusters (no floating detached lines!)
+    val railColor = Color(0xFF475569).applyMood(cam)
+    val postColor = Color(0xFF64748B).applyMood(cam)
+    val railH = 0.42f
+    val isTallStair = (zTop - zBottom) > 0.8f
+    val railSides = if (isTallStair) listOf(0.05f, width - 0.05f) else listOf(width - 0.05f)
+
+    for (sideOff in railSides) {
+        val px0 = if (alongX) x + 0.06f else x + sideOff
+        val py0 = if (alongX) y + sideOff else y + 0.06f
+        val px1 = if (alongX) x + length - 0.06f else x + sideOff
+        val py1 = if (alongX) y + sideOff else y + length - 0.06f
+        val z0 = if (reverse) zTop else zBottom + dz
+        val z1 = if (reverse) zBottom + dz else zTop
+
+        val botStart = cam.project(px0, py0, z0)
+        val topStart = cam.project(px0, py0, z0 + railH)
+        val botEnd = cam.project(px1, py1, z1)
+        val topEnd = cam.project(px1, py1, z1 + railH)
+
+        // Subtle tempered glass balustrade panel between bottom & top handrail on tall stairs
+        if (isTallStair) {
+            drawIsoQuad(
+                botStart, botEnd, topEnd, topStart,
+                fill = Color(0x38CBE5F7).applyMood(cam),
+                stroke = Color(0x5064748B).applyMood(cam),
+                strokeWidth = 0.8f,
+            )
+        }
+
+        // Grounded vertical balusters anchoring the rail firmly onto the treads
+        val balusterCount = if (isTallStair) 4 else 2
+        for (bi in 0..balusterCount) {
+            val f = bi.toFloat() / balusterCount
+            val bx = px0 + (px1 - px0) * f
+            val by = py0 + (py1 - py0) * f
+            val bz = z0 + (z1 - z0) * f
+            drawLine(postColor, cam.project(bx, by, bz), cam.project(bx, by, bz + railH), strokeWidth = 1.35f, cap = StrokeCap.Round)
+        }
+
+        // Continuous sleek handrail capping the balusters
+        drawLine(railColor, topStart, topEnd, strokeWidth = 2.0f, cap = StrokeCap.Round)
+    }
 }
 
 fun DrawScope.drawIsoUmbrella(
