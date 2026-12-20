@@ -38,7 +38,8 @@
             android:label="Akun 1"
             android:launchMode="singleTop"
             android:process=":acc1"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot2Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -46,7 +47,8 @@
             android:label="Akun 2"
             android:launchMode="singleTop"
             android:process=":acc2"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot3Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -54,7 +56,8 @@
             android:label="Akun 3"
             android:launchMode="singleTop"
             android:process=":acc3"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot4Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -62,7 +65,8 @@
             android:label="Akun 4"
             android:launchMode="singleTop"
             android:process=":acc4"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot5Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -70,7 +74,8 @@
             android:label="Akun 5"
             android:launchMode="singleTop"
             android:process=":acc5"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot6Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -78,7 +83,8 @@
             android:label="Akun 6"
             android:launchMode="singleTop"
             android:process=":acc6"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot7Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -86,7 +92,8 @@
             android:label="Akun 7"
             android:launchMode="singleTop"
             android:process=":acc7"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot8Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -94,7 +101,8 @@
             android:label="Akun 8"
             android:launchMode="singleTop"
             android:process=":acc8"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot9Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -102,7 +110,8 @@
             android:label="Akun 9"
             android:launchMode="singleTop"
             android:process=":acc9"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".slots.Slot10Activity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -110,7 +119,8 @@
             android:label="Akun 10"
             android:launchMode="singleTop"
             android:process=":acc10"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.MusengOverlay"
+            android:windowSoftInputMode="adjustResize" />
 
     </application>
 

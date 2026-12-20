@@ -31,27 +31,34 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +75,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.example.data.AccountSlot
 import com.example.data.SlotPrefsRepository
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.IndigoPrimary
@@ -97,6 +106,8 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var isPageLoading by mutableStateOf(true)
     private var loadErrorMsg by mutableStateOf<String?>(null)
     private var isLinked by mutableStateOf(false)
+    private var isExpanded by mutableStateOf(false)
+    private var allSlots by mutableStateOf<List<AccountSlot>>(emptyList())
     private var pendingPrompt: String? = null
 
     private val fileChooserLauncher =
@@ -140,16 +151,12 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.WHITE,
-                android.graphics.Color.WHITE,
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.WHITE,
-                android.graphics.Color.WHITE,
-            ),
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        disableTransition()
 
+        allSlots = SlotPrefsRepository.loadAll(this)
         val rawInitialUrl = intent.getStringExtra(EXTRA_SLOT_URL)
             ?.let { SlotPrefsRepository.sanitizeUrl(it) }
             ?: SlotPrefsRepository.urlForSlot(this, slot)
@@ -178,470 +185,628 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
 
         setContent {
             MusengTheme(darkTheme = false) {
-                Column(
+                val backdropInteraction = remember { MutableInteractionSource() }
+                val cardInteraction = remember { MutableInteractionSource() }
+
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.White)
-                        .windowInsetsPadding(WindowInsets.safeDrawing),
-                ) {
-                    // Clean non-overlapping slim toolbar so Muse AI's own header & bottom nav are NEVER blocked!
-                    Surface(
-                        color = Color(0xFFFAFAFC),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .padding(horizontal = 4.dp),
+                        .background(if (isExpanded) Color.White else Color(0x660B1120))
+                        .clickable(
+                            interactionSource = backdropInteraction,
+                            indication = null,
                         ) {
-                            IconButton(
-                                onClick = {
-                                    val wv = webView
-                                    if (wv != null && wv.canGoBack()) wv.goBack() else finishWithResult()
-                                },
-                                modifier = Modifier.testTag("slot_back_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Kembali",
-                                    tint = Color(0xFF0F172A),
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isLinked) EmeraldOnline else Color(0xFFF59E0B)),
-                            )
-                            Text(
-                                text = currentTitle,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = Color(0xFF0F172A),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 6.dp),
-                            )
-
-                            // Clear status/sync chip that lets user confirm login & jump back to chat
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        if (isLinked) Color(0xFFECFDF5) else Color(0xFFEEF2FF),
-                                    )
-                                    .clickable {
-                                        markSlotLinked("muse.ai")
-                                        Toast.makeText(
-                                            this@BaseSlotActivity,
-                                            "$slotName terhubung ke Obrolan Muse AI!",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                                    .testTag("slot_link_confirm_button"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Hubungkan ke obrolan",
-                                        tint = if (isLinked) EmeraldOnline else IndigoPrimary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = if (isLinked) "Terhubung" else "Aktifkan Chat",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                        ),
-                                        color = if (isLinked) Color(0xFF047857) else IndigoPrimary,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    loadErrorMsg = null
-                                    isPageLoading = true
-                                    val target = if (currentUrl.contains("muse.ai/login", ignoreCase = true)) {
-                                        MUSE_HOME_URL
-                                    } else {
-                                        currentUrl.ifBlank { startUrl }
-                                    }
-                                    webView?.loadUrl(target)
-                                },
-                                modifier = Modifier.testTag("slot_reload_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Muat ulang",
-                                    tint = IndigoPrimary,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-
-                            // Non-overlapping Lobby pill in top bar
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(IndigoPrimary, Color(0xFF7C3AED)),
-                                        ),
-                                    )
-                                    .clickable { finishWithResult() }
-                                    .padding(horizontal = 11.dp, vertical = 6.dp)
-                                    .testTag("lobby_return_button"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Home,
-                                        contentDescription = "Kembali ke Lobby",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Text(
-                                        text = "Lobby",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                    )
-                                }
-                            }
+                            if (!isExpanded) finishWithResult()
                         }
-                    }
-
-                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
-
-                    if (loadProgress in 1..99) {
-                        LinearProgressIndicator(
-                            progress = { loadProgress / 100f },
-                            color = IndigoPrimary,
-                            trackColor = Color(0xFFEEF2FF),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp),
-                        )
-                    }
-
-                    Box(
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .imePadding()
+                        .padding(
+                            horizontal = if (isExpanded) 0.dp else 14.dp,
+                            vertical = if (isExpanded) 0.dp else 10.dp,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val cardShape = if (isExpanded) RoundedCornerShape(0.dp) else RoundedCornerShape(22.dp)
+                    Surface(
+                        shape = cardShape,
+                        color = Color.White,
+                        border = if (isExpanded) null else BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                        shadowElevation = if (isExpanded) 0.dp else 20.dp,
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .background(Color.White),
+                            .then(
+                                if (isExpanded) {
+                                    Modifier.fillMaxSize()
+                                } else {
+                                    Modifier
+                                        .fillMaxWidth(0.96f)
+                                        .widthIn(max = 880.dp)
+                                        .fillMaxHeight(0.94f)
+                                },
+                            )
+                            .clickable(
+                                interactionSource = cardInteraction,
+                                indication = null,
+                                onClick = {},
+                            )
+                            .testTag("floating_muse_dialog"),
                     ) {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    webView = this
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                    )
-                                    setBackgroundColor(android.graphics.Color.WHITE)
-                                    CookieManager.getInstance().setAcceptCookie(true)
-                                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                    settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = true
-                                        databaseEnabled = true
-                                        mediaPlaybackRequiresUserGesture = false
-                                        loadWithOverviewMode = true
-                                        useWideViewPort = true
-                                        allowFileAccess = false
-                                        allowContentAccess = true
-                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                        cacheMode = WebSettings.LOAD_DEFAULT
-                                        setSupportMultipleWindows(true)
-                                        javaScriptCanOpenWindowsAutomatically = true
-                                        userAgentString = userAgentString
-                                            ?.replace("; wv)", ")")
-                                            ?.replace("; wv", "")
-                                            ?: userAgentString
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White),
+                        ) {
+                            // Compact live Muse AI dialog header
+                            Surface(
+                                color = Color(0xFFFAFAFC),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .padding(start = 10.dp, end = 4.dp),
+                                ) {
+                                    // Muse AI brand badge
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF6366F1), Color(0xFF7C3AED)),
+                                                ),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = "Muse AI",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
-                                    webViewClient = object : WebViewClient() {
-                                        override fun onPageStarted(
-                                            view: WebView?,
-                                            url: String?,
-                                            favicon: android.graphics.Bitmap?,
+
+                                    Spacer(modifier = Modifier.size(2.dp))
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
-                                            isPageLoading = true
-                                            loadErrorMsg = null
-                                            if (!url.isNullOrBlank()) currentUrl = url
-                                        }
-
-                                        override fun onPageFinished(view: WebView?, url: String?) {
-                                            isPageLoading = false
-                                            if (!url.isNullOrBlank()) currentUrl = url
-                                            view?.title?.takeIf { it.isNotBlank() && it != "about:blank" }?.let { pageTitle ->
-                                                currentTitle = if (pageTitle.length > 18) {
-                                                    "$slotName • ${pageTitle.take(18)}"
-                                                } else {
-                                                    "$slotName • $pageTitle"
-                                                }
-                                            }
-                                            // Detect Muse 404 route (/login) and auto-recover to home chat URL
-                                            if (url != null && url.contains("muse.ai", ignoreCase = true)) {
-                                                view?.evaluateJavascript(
-                                                    "(function(){var t=(document.body&&document.body.innerText)||'';return JSON.stringify({notFound:t.indexOf('Halaman tidak ditemukan')>=0||t.indexOf('Page not found')>=0,hasChat:t.indexOf('Kirim pesan')>=0||t.indexOf('sedang bekerja')>=0||t.indexOf('Send a message')>=0||t.indexOf('New chat')>=0,len:t.trim().length});})();",
-                                                ) { res ->
-                                                    val raw = res.orEmpty()
-                                                    val notFound = raw.contains("\"notFound\":true")
-                                                    val hasChat = raw.contains("\"hasChat\":true")
-                                                    val hasCookie = !CookieManager.getInstance().getCookie(MUSE_HOME_URL).isNullOrBlank()
-                                                    if (notFound) {
-                                                        view.loadUrl(MUSE_HOME_URL)
-                                                    } else if (hasChat || hasCookie) {
-                                                        markSlotLinked("muse.ai")
-                                                    }
-                                                }
-                                                val promptToFill = pendingPrompt
-                                                if (!promptToFill.isNullOrBlank()) {
-                                                    pendingPrompt = null
-                                                    fillPromptIntoMuseWebView(view, promptToFill)
-                                                }
-                                            }
-                                        }
-
-                                        override fun onReceivedError(
-                                            view: WebView?,
-                                            request: WebResourceRequest?,
-                                            error: WebResourceError?,
-                                        ) {
-                                            if (request?.isForMainFrame == true) {
-                                                isPageLoading = false
-                                                loadErrorMsg = error?.description?.toString()
-                                                    ?.takeIf { it.isNotBlank() }
-                                                    ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
-                                            }
-                                        }
-
-                                        override fun onRenderProcessGone(
-                                            view: WebView?,
-                                            detail: RenderProcessGoneDetail?,
-                                        ): Boolean {
-                                            val target = normalizeMuseUrl(currentUrl.ifBlank { startUrl })
-                                            view?.loadUrl(target)
-                                            return true
-                                        }
-
-                                        override fun shouldOverrideUrlLoading(
-                                            view: WebView?,
-                                            request: WebResourceRequest?,
-                                        ): Boolean {
-                                            val uri = request?.url ?: return false
-                                            val scheme = uri.scheme?.lowercase().orEmpty()
-                                            if (scheme == "http" || scheme == "https") {
-                                                val s = uri.toString()
-                                                if (s.trimEnd('/').equals("https://muse.ai/login", ignoreCase = true)) {
-                                                    view?.loadUrl(MUSE_HOME_URL)
-                                                    return true
-                                                }
-                                                return false
-                                            }
-                                            return runCatching {
-                                                startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                                true
-                                            }.getOrDefault(true)
-                                        }
-                                    }
-                                    webChromeClient = object : WebChromeClient() {
-                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                            loadProgress = newProgress
-                                            if (newProgress >= 90) isPageLoading = false
-                                        }
-
-                                        override fun onCreateWindow(
-                                            view: WebView?,
-                                            isDialog: Boolean,
-                                            isUserGesture: Boolean,
-                                            resultMsg: Message?,
-                                        ): Boolean {
-                                            val targetWebView = view ?: return false
-                                            val tempWebView = WebView(targetWebView.context)
-                                            tempWebView.webViewClient = object : WebViewClient() {
-                                                override fun shouldOverrideUrlLoading(
-                                                    v: WebView?,
-                                                    req: WebResourceRequest?,
-                                                ): Boolean {
-                                                    val popupUrl = req?.url?.toString()
-                                                    if (!popupUrl.isNullOrBlank()) {
-                                                        targetWebView.loadUrl(normalizeMuseUrl(popupUrl))
-                                                    }
-                                                    tempWebView.destroy()
-                                                    return true
-                                                }
-                                            }
-                                            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                                            transport.webView = tempWebView
-                                            resultMsg.sendToTarget()
-                                            return true
-                                        }
-
-                                        override fun onShowFileChooser(
-                                            webView: WebView?,
-                                            filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
-                                            fileChooserParams: FileChooserParams?,
-                                        ): Boolean {
-                                            fileCallback = filePathCallback
-                                            return try {
-                                                val chooser = fileChooserParams?.createIntent() ?: return false
-                                                fileChooserLauncher.launch(chooser)
-                                                true
-                                            } catch (_: Exception) {
-                                                fileCallback = null
-                                                false
-                                            }
-                                        }
-
-                                        override fun onPermissionRequest(request: PermissionRequest) {
-                                            val hasCam = ContextCompat.checkSelfPermission(
-                                                this@BaseSlotActivity,
-                                                Manifest.permission.CAMERA,
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            val hasMic = ContextCompat.checkSelfPermission(
-                                                this@BaseSlotActivity,
-                                                Manifest.permission.RECORD_AUDIO,
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            if (hasCam || hasMic) {
-                                                request.grant(request.resources)
-                                            } else {
-                                                pendingPermRequest = request
-                                                mediaPermLauncher.launch(
-                                                    arrayOf(
-                                                        Manifest.permission.CAMERA,
-                                                        Manifest.permission.RECORD_AUDIO,
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isLinked) EmeraldOnline else Color(0xFFF59E0B),
                                                     ),
+                                            )
+                                            Text(
+                                                text = currentTitle,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                                color = Color(0xFF0F172A),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isLinked) {
+                                                "Obrolan Muse AI Realtime • Langsung"
+                                            } else {
+                                                "Masuk ke akun muse.ai untuk mulai obrolan"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                            color = if (isLinked) Color(0xFF059669) else Color(0xFF64748B),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+
+                                    // Login / Link confirmation chip
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(
+                                                if (isLinked) Color(0xFFECFDF5) else Color(0xFFEEF2FF),
+                                            )
+                                            .clickable {
+                                                markSlotLinked("muse.ai")
+                                                Toast.makeText(
+                                                    this@BaseSlotActivity,
+                                                    "$slotName aktif & siap obrolan realtime!",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            .testTag("slot_link_confirm_button"),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = "Status koneksi Muse AI",
+                                                tint = if (isLinked) EmeraldOnline else IndigoPrimary,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = if (isLinked) "Terhubung" else "Aktifkan",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                ),
+                                                color = if (isLinked) Color(0xFF047857) else IndigoPrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            val wv = webView
+                                            if (wv != null && wv.canGoBack()) wv.goBack() else finishWithResult()
+                                        },
+                                        modifier = Modifier.testTag("slot_back_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Kembali",
+                                            tint = Color(0xFF334155),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            loadErrorMsg = null
+                                            isPageLoading = true
+                                            val target = if (currentUrl.contains("muse.ai/login", ignoreCase = true)) {
+                                                MUSE_HOME_URL
+                                            } else {
+                                                currentUrl.ifBlank { startUrl }
+                                            }
+                                            webView?.loadUrl(target)
+                                        },
+                                        modifier = Modifier.testTag("slot_reload_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Muat ulang",
+                                            tint = IndigoPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { isExpanded = !isExpanded },
+                                        modifier = Modifier.testTag("slot_expand_toggle_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isExpanded) {
+                                                Icons.Rounded.CloseFullscreen
+                                            } else {
+                                                Icons.Rounded.OpenInFull
+                                            },
+                                            contentDescription = if (isExpanded) "Perkecil dialog" else "Perbesar layar penuh",
+                                            tint = Color(0xFF334155),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { finishWithResult() },
+                                        modifier = Modifier.testTag("lobby_return_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Tutup dialog obrolan",
+                                            tint = Color(0xFF334155),
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Instant Akun 1..10 account switcher strip right inside the floating dialog
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFF8FAFC))
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                allSlots.forEach { acc ->
+                                    val selected = acc.id == slot
+                                    val accLinked = if (selected) {
+                                        isLinked
+                                    } else {
+                                        SlotPrefsRepository.isCrossProcessLinked(this@BaseSlotActivity, acc.id)
+                                    }
+                                    val dotColor = Color(acc.shirtColorHex)
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) Color(0xFFEEF2FF) else Color.White,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) IndigoPrimary else Color(0xFFE2E8F0),
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                if (!selected) switchToSlot(acc.id)
+                                            }
+                                            .testTag("slot_switcher_chip_${acc.id}"),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = acc.id.toString(),
+                                                    color = Color.White,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
                                                 )
                                             }
+                                            Text(
+                                                text = acc.name,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                ),
+                                                color = if (selected) Color(0xFF1E1B4B) else Color(0xFF334155),
+                                                maxLines = 1,
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (accLinked) EmeraldOnline else Color(0xFFF59E0B),
+                                                    ),
+                                            )
                                         }
                                     }
-                                    setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-                                        runCatching {
-                                            val req = DownloadManager.Request(Uri.parse(url))
-                                            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                                            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                                            req.addRequestHeader("User-Agent", userAgent)
-                                            CookieManager.getInstance().getCookie(url)?.let { ck ->
-                                                req.addRequestHeader("Cookie", ck)
-                                            }
-                                            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                                            dm.enqueue(req)
-                                            Toast.makeText(this@BaseSlotActivity, "Mengunduh $fileName", Toast.LENGTH_SHORT).show()
-                                        }.onFailure { err ->
-                                            Toast.makeText(
-                                                this@BaseSlotActivity,
-                                                "Unduhan gagal: ${err.message}",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
-                                        }
-                                    }
-                                    if (savedInstanceState != null) {
-                                        restoreState(savedInstanceState)
-                                    } else {
-                                        loadUrl(startUrl)
-                                    }
-                                }
-                            },
-                        )
-
-                        if (isPageLoading && loadProgress < 80 && loadErrorMsg == null) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color(0xF5FFFFFF),
-                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                shadowElevation = 8.dp,
-                                modifier = Modifier.align(Alignment.Center),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = IndigoPrimary,
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Memuat Muse AI (${loadProgress.coerceIn(5, 99)}%)...",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color(0xFF0F172A),
-                                    )
                                 }
                             }
-                        }
 
-                        loadErrorMsg?.let { errMsg ->
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = Color(0xFAFFFFFF),
-                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                shadowElevation = 12.dp,
+                            HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+
+                            if (loadProgress in 1..99) {
+                                LinearProgressIndicator(
+                                    progress = { loadProgress / 100f },
+                                    color = IndigoPrimary,
+                                    trackColor = Color(0xFFEEF2FF),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(2.5.dp),
+                                )
+                            }
+
+                            // Live, realtime Muse AI chat directly inside this floating card (no redirect!)
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(20.dp)
-                                    .widthIn(max = 420.dp),
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(Color.White),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(18.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        text = "Halaman gagal dimuat",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color(0xFF0F172A),
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = errMsg,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF64748B),
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                loadErrorMsg = null
-                                                isPageLoading = true
-                                                webView?.loadUrl(MUSE_HOME_URL)
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-                                            shape = RoundedCornerShape(12.dp),
-                                        ) {
-                                            Text("Buka muse.ai")
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { ctx ->
+                                        WebView(ctx).apply {
+                                            webView = this
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                            )
+                                            setBackgroundColor(android.graphics.Color.WHITE)
+                                            CookieManager.getInstance().setAcceptCookie(true)
+                                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                            settings.apply {
+                                                javaScriptEnabled = true
+                                                domStorageEnabled = true
+                                                databaseEnabled = true
+                                                mediaPlaybackRequiresUserGesture = false
+                                                loadWithOverviewMode = true
+                                                useWideViewPort = true
+                                                allowFileAccess = false
+                                                allowContentAccess = true
+                                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                                cacheMode = WebSettings.LOAD_DEFAULT
+                                                setSupportMultipleWindows(true)
+                                                javaScriptCanOpenWindowsAutomatically = true
+                                                userAgentString = userAgentString
+                                                    ?.replace("; wv)", ")")
+                                                    ?.replace("; wv", "")
+                                                    ?: userAgentString
+                                            }
+                                            webViewClient = object : WebViewClient() {
+                                                override fun onPageStarted(
+                                                    view: WebView?,
+                                                    url: String?,
+                                                    favicon: android.graphics.Bitmap?,
+                                                ) {
+                                                    isPageLoading = true
+                                                    loadErrorMsg = null
+                                                    if (!url.isNullOrBlank()) currentUrl = url
+                                                }
+
+                                                override fun onPageFinished(view: WebView?, url: String?) {
+                                                    isPageLoading = false
+                                                    if (!url.isNullOrBlank()) currentUrl = url
+                                                    view?.title?.takeIf { it.isNotBlank() && it != "about:blank" }?.let { pageTitle ->
+                                                        currentTitle = if (pageTitle.length > 18) {
+                                                            "$slotName • ${pageTitle.take(18)}"
+                                                        } else {
+                                                            "$slotName • $pageTitle"
+                                                        }
+                                                    }
+                                                    // Detect Muse 404 route (/login) and auto-recover to home chat URL
+                                                    if (url != null && url.contains("muse.ai", ignoreCase = true)) {
+                                                        view?.evaluateJavascript(
+                                                            "(function(){var t=(document.body&&document.body.innerText)||'';return JSON.stringify({notFound:t.indexOf('Halaman tidak ditemukan')>=0||t.indexOf('Page not found')>=0,hasChat:t.indexOf('Kirim pesan')>=0||t.indexOf('sedang bekerja')>=0||t.indexOf('Send a message')>=0||t.indexOf('New chat')>=0,len:t.trim().length});})();",
+                                                        ) { res ->
+                                                            val raw = res.orEmpty()
+                                                            val notFound = raw.contains("\"notFound\":true")
+                                                            val hasChat = raw.contains("\"hasChat\":true")
+                                                            val hasCookie = !CookieManager.getInstance().getCookie(MUSE_HOME_URL).isNullOrBlank()
+                                                            if (notFound) {
+                                                                view.loadUrl(MUSE_HOME_URL)
+                                                            } else if (hasChat || hasCookie) {
+                                                                markSlotLinked("muse.ai")
+                                                            }
+                                                        }
+                                                        val promptToFill = pendingPrompt
+                                                        if (!promptToFill.isNullOrBlank()) {
+                                                            pendingPrompt = null
+                                                            fillPromptIntoMuseWebView(view, promptToFill)
+                                                        }
+                                                    }
+                                                }
+
+                                                override fun onReceivedError(
+                                                    view: WebView?,
+                                                    request: WebResourceRequest?,
+                                                    error: WebResourceError?,
+                                                ) {
+                                                    if (request?.isForMainFrame == true) {
+                                                        isPageLoading = false
+                                                        loadErrorMsg = error?.description?.toString()
+                                                            ?.takeIf { it.isNotBlank() }
+                                                            ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
+                                                    }
+                                                }
+
+                                                override fun onRenderProcessGone(
+                                                    view: WebView?,
+                                                    detail: RenderProcessGoneDetail?,
+                                                ): Boolean {
+                                                    val target = normalizeMuseUrl(currentUrl.ifBlank { startUrl })
+                                                    view?.loadUrl(target)
+                                                    return true
+                                                }
+
+                                                override fun shouldOverrideUrlLoading(
+                                                    view: WebView?,
+                                                    request: WebResourceRequest?,
+                                                ): Boolean {
+                                                    val uri = request?.url ?: return false
+                                                    val scheme = uri.scheme?.lowercase().orEmpty()
+                                                    if (scheme == "http" || scheme == "https") {
+                                                        val s = uri.toString()
+                                                        if (s.trimEnd('/').equals("https://muse.ai/login", ignoreCase = true)) {
+                                                            view?.loadUrl(MUSE_HOME_URL)
+                                                            return true
+                                                        }
+                                                        return false
+                                                    }
+                                                    return runCatching {
+                                                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                                        true
+                                                    }.getOrDefault(true)
+                                                }
+                                            }
+                                            webChromeClient = object : WebChromeClient() {
+                                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                                    loadProgress = newProgress
+                                                    if (newProgress >= 90) isPageLoading = false
+                                                }
+
+                                                override fun onCreateWindow(
+                                                    view: WebView?,
+                                                    isDialog: Boolean,
+                                                    isUserGesture: Boolean,
+                                                    resultMsg: Message?,
+                                                ): Boolean {
+                                                    val targetWebView = view ?: return false
+                                                    val tempWebView = WebView(targetWebView.context)
+                                                    tempWebView.webViewClient = object : WebViewClient() {
+                                                        override fun shouldOverrideUrlLoading(
+                                                            v: WebView?,
+                                                            req: WebResourceRequest?,
+                                                        ): Boolean {
+                                                            val popupUrl = req?.url?.toString()
+                                                            if (!popupUrl.isNullOrBlank()) {
+                                                                targetWebView.loadUrl(normalizeMuseUrl(popupUrl))
+                                                            }
+                                                            tempWebView.destroy()
+                                                            return true
+                                                        }
+                                                    }
+                                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                                    transport.webView = tempWebView
+                                                    resultMsg.sendToTarget()
+                                                    return true
+                                                }
+
+                                                override fun onShowFileChooser(
+                                                    webView: WebView?,
+                                                    filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+                                                    fileChooserParams: FileChooserParams?,
+                                                ): Boolean {
+                                                    fileCallback = filePathCallback
+                                                    return try {
+                                                        val chooser = fileChooserParams?.createIntent() ?: return false
+                                                        fileChooserLauncher.launch(chooser)
+                                                        true
+                                                    } catch (_: Exception) {
+                                                        fileCallback = null
+                                                        false
+                                                    }
+                                                }
+
+                                                override fun onPermissionRequest(request: PermissionRequest) {
+                                                    val hasCam = ContextCompat.checkSelfPermission(
+                                                        this@BaseSlotActivity,
+                                                        Manifest.permission.CAMERA,
+                                                    ) == PackageManager.PERMISSION_GRANTED
+                                                    val hasMic = ContextCompat.checkSelfPermission(
+                                                        this@BaseSlotActivity,
+                                                        Manifest.permission.RECORD_AUDIO,
+                                                    ) == PackageManager.PERMISSION_GRANTED
+                                                    if (hasCam || hasMic) {
+                                                        request.grant(request.resources)
+                                                    } else {
+                                                        pendingPermRequest = request
+                                                        mediaPermLauncher.launch(
+                                                            arrayOf(
+                                                                Manifest.permission.CAMERA,
+                                                                Manifest.permission.RECORD_AUDIO,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                                                runCatching {
+                                                    val req = DownloadManager.Request(Uri.parse(url))
+                                                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                                                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                                                    req.addRequestHeader("User-Agent", userAgent)
+                                                    CookieManager.getInstance().getCookie(url)?.let { ck ->
+                                                        req.addRequestHeader("Cookie", ck)
+                                                    }
+                                                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                                    val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                                                    dm.enqueue(req)
+                                                    Toast.makeText(this@BaseSlotActivity, "Mengunduh $fileName", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(
+                                                        this@BaseSlotActivity,
+                                                        "Unduhan gagal: ${err.message}",
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                            }
+                                            if (savedInstanceState != null) {
+                                                restoreState(savedInstanceState)
+                                            } else {
+                                                loadUrl(startUrl)
+                                            }
                                         }
-                                        OutlinedButton(
-                                            onClick = {
-                                                loadErrorMsg = null
-                                                isPageLoading = true
-                                                webView?.reload()
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
+                                    },
+                                )
+
+                                if (isPageLoading && loadProgress < 80 && loadErrorMsg == null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color(0xF5FFFFFF),
+                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        shadowElevation = 8.dp,
+                                        modifier = Modifier.align(Alignment.Center),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Text("Muat Ulang")
+                                            CircularProgressIndicator(
+                                                color = IndigoPrimary,
+                                                strokeWidth = 2.5.dp,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = "Memuat Muse AI (${loadProgress.coerceIn(5, 99)}%)...",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color(0xFF0F172A),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                loadErrorMsg?.let { errMsg ->
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = Color(0xFAFFFFFF),
+                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        shadowElevation = 12.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(20.dp)
+                                            .widthIn(max = 420.dp),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(18.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Text(
+                                                text = "Halaman gagal dimuat",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF0F172A),
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = errMsg,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFF64748B),
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            Spacer(modifier = Modifier.height(14.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        loadErrorMsg = null
+                                                        isPageLoading = true
+                                                        webView?.loadUrl(MUSE_HOME_URL)
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                ) {
+                                                    Text("Buka muse.ai")
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        loadErrorMsg = null
+                                                        isPageLoading = true
+                                                        webView?.reload()
+                                                    },
+                                                    shape = RoundedCornerShape(12.dp),
+                                                ) {
+                                                    Text("Muat Ulang")
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -660,6 +825,17 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         SlotPrefsRepository.writeCrossProcessMuseLink(this, slot, handle)
     }
 
+    private fun switchToSlot(targetSlotId: Int) {
+        val data = Intent().apply {
+            putExtra(EXTRA_SLOT_ID, slot)
+            putExtra(EXTRA_MUSE_LINKED, isLinked)
+            putExtra(EXTRA_SWITCH_TO_SLOT_ID, targetSlotId)
+        }
+        setResult(RESULT_OK, data)
+        finish()
+        disableCloseTransition()
+    }
+
     private fun finishWithResult() {
         val data = Intent().apply {
             putExtra(EXTRA_SLOT_ID, slot)
@@ -667,6 +843,25 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         }
         setResult(RESULT_OK, data)
         finish()
+        disableCloseTransition()
+    }
+
+    private fun disableTransition() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    private fun disableCloseTransition() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -682,6 +877,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        allSlots = SlotPrefsRepository.loadAll(this)
         webView?.onResume()
     }
 
@@ -722,7 +918,6 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             })();
         """.trimIndent()
         view.evaluateJavascript(js, null)
-        Toast.makeText(this, "Pesan siap di kolom Muse AI (juga disalin ke clipboard)", Toast.LENGTH_SHORT).show()
     }
 
     companion object {
@@ -731,6 +926,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         const val EXTRA_SLOT_ID = "slot_id"
         const val EXTRA_MUSE_LINKED = "muse_linked"
         const val EXTRA_INITIAL_PROMPT = "initial_prompt"
+        const val EXTRA_SWITCH_TO_SLOT_ID = "switch_to_slot_id"
         const val MUSE_HOME_URL = "https://muse.ai/"
 
         fun normalizeMuseUrl(url: String): String {
@@ -745,3 +941,4 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         }
     }
 }
+

@@ -46,6 +46,7 @@ data class SimCharacter(
     val isWashingHands: Boolean = false,
     val facingDx: Float = 0f,
     val facingDy: Float = 1f,
+    val walkBlend: Float = if (isWalking) 1f else 0f,
     val billiardSlotIndex: Int = 0,
     val sleepAlongY: Boolean = true,
     val sleepNeedsMattress: Boolean = false,
@@ -159,6 +160,89 @@ object OfficeFloorPlan {
             return x.coerceIn(16.7f, 20.1f) to (yMax + 0.08f)
         }
         return x to y
+    }
+
+    fun keepInSafeWalkSpace(floor: Int, x: Float, y: Float): Pair<Float, Float> =
+        if (floor == 2) pushOutsideBilliardTable(x, y) else pushOutsidePoolWater(x, y)
+
+    /**
+     * Structured, orderly room patrol loops so characters walk purposefully along aisles
+     * instead of wandering chaotically in random directions.
+     */
+    fun waypointsFor(zone: OfficeZone): List<Pair<Float, Float>> = when (zone) {
+        OfficeZone.COMMAND -> listOf(
+            12.2f to 19.2f,
+            13.6f to 19.2f,
+            13.6f to 21.8f,
+            13.6f to 24.0f,
+            12.2f to 24.0f,
+            12.2f to 21.8f,
+        )
+        OfficeZone.KERJA -> listOf(
+            12.1f to 6.9f,
+            13.5f to 6.9f,
+            13.5f to 9.6f,
+            12.1f to 9.6f,
+        )
+        OfficeZone.SERVER -> listOf(
+            12.0f to 1.5f,
+            13.6f to 1.5f,
+            13.6f to 3.9f,
+            12.0f to 3.9f,
+        )
+        OfficeZone.KAFE -> listOf(
+            18.2f to 19.0f,
+            20.1f to 19.0f,
+            20.1f to 21.6f,
+            18.4f to 22.0f,
+            18.2f to 24.0f,
+        )
+        OfficeZone.LOBBY -> listOf(
+            17.5f to 11.2f,
+            20.1f to 11.2f,
+            20.1f to 13.6f,
+            19.9f to 15.4f,
+            17.5f to 15.4f,
+            17.5f to 13.4f,
+        )
+        OfficeZone.TOILET -> listOf(
+            11.8f to 14.5f,
+            13.8f to 14.5f,
+            13.8f to 15.2f,
+            11.8f to 15.2f,
+        )
+        OfficeZone.KOLAM -> listOf(
+            17.0f to 7.25f,
+            19.9f to 7.25f,
+            19.9f to 8.30f,
+            17.0f to 8.30f,
+        )
+        OfficeZone.MUSIK -> listOf(
+            2.0f to 22.4f,
+            4.2f to 22.4f,
+            6.3f to 22.4f,
+            6.3f to 24.2f,
+            2.0f to 24.2f,
+        )
+        OfficeZone.CHILL -> listOf(
+            1.95f to 13.9f,
+            2.55f to 13.9f,
+            2.55f to 17.4f,
+            1.95f to 17.4f,
+        )
+        OfficeZone.GAME -> listOf(
+            2.0f to 2.0f,
+            4.2f to 2.0f,
+            6.4f to 2.0f,
+            6.4f to 3.9f,
+            2.0f to 3.9f,
+        )
+        OfficeZone.SEMUA -> listOf(
+            15.2f to 11.8f,
+            18.2f to 11.8f,
+            18.2f to 15.2f,
+            15.2f to 15.2f,
+        )
     }
 
     fun swimLaneHeading(slotIndex: Int, timeSec: Float): Float {

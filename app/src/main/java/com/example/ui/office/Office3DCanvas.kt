@@ -52,6 +52,11 @@ private class WalkerState(
     var lastZone: OfficeZone,
     var facingDx: Float = 0f,
     var facingDy: Float = 1f,
+    var vx: Float = 0f,
+    var vy: Float = 0f,
+    var walkBlend: Float = 0f,
+    var waypointIdx: Int = 0,
+    var strideCadence: Float = 6.2f,
     var toiletStageSec: Float = 0f,
     var isToiletPose: Boolean = false,
     var isWashingHands: Boolean = false,
@@ -175,24 +180,30 @@ fun Office3DCanvas(
     val latestSlots = state.slots
     remember(latestSlots) {
         latestSlots.forEach { slot ->
-            val b = OfficeFloorPlan.boundsFor(slot.zone)
+            val wps = OfficeFloorPlan.waypointsFor(slot.zone)
             val existing = walkers[slot.id]
             val sleepsNow = state.isSlotSleeping(slot.id)
             val spot = OfficeFloorPlan.restRoomBedFor(slot.id)
             if (existing == null || existing.lastZone != slot.zone) {
-                val seedX = if (sleepsNow) spot.x else b.xMin + ((slot.id * 37) % 100) / 100f * (b.xMax - b.xMin)
-                val seedY = if (sleepsNow) spot.y else b.yMin + ((slot.id * 53) % 100) / 100f * (b.yMax - b.yMin)
+                val startIdx = (slot.id - 1).coerceAtLeast(0) % wps.size
+                val nextIdx = (startIdx + 1) % wps.size
+                val (wpX, wpY) = wps[startIdx]
+                val (nextX, nextY) = wps[nextIdx]
+                val seedX = if (sleepsNow) spot.x else wpX
+                val seedY = if (sleepsNow) spot.y else wpY
                 walkers[slot.id] = WalkerState(
                     slotId = slot.id,
                     x = seedX,
                     y = seedY,
-                    targetX = seedX,
-                    targetY = seedY,
-                    waitSec = (slot.id % 4) * 0.8f,
+                    targetX = if (sleepsNow) spot.x else nextX,
+                    targetY = if (sleepsNow) spot.y else nextY,
+                    waitSec = 0.6f + (slot.id % 4) * 0.7f,
                     walkPhase = slot.id * 1.4f,
                     isWalking = false,
                     wasSleeping = sleepsNow,
                     lastZone = slot.zone,
+                    waypointIdx = nextIdx,
+                    strideCadence = 5.7f + (slot.id % 5) * 0.28f,
                 )
             }
         }
@@ -248,6 +259,107 @@ fun Office3DCanvas(
                     userPan = clampPanToWorld(userPan, userZoom, viewport, yawRad)
                 }
 
+                fun turnToward(w: WalkerState, dirX: Float, dirY: Float, dt: Float, rate: Float = 7.2f) {
+                    val len = hypot(dirX, dirY)
+                    if (len < 0.001f) return
+                    val curAng = kotlin.math.atan2(w.facingDy.toDouble(), w.facingDx.toDouble())
+                    val tgtAng = kotlin.math.atan2(dirY.toDouble(), dirX.toDouble())
+                    var delta = tgtAng - curAng
+                    while (delta > Math.PI) delta -= Math.PI * 2.0
+                    while (delta < -Math.PI) delta += Math.PI * 2.0
+                    val nextAng = curAng + delta * (dt * rate).coerceIn(0f, 1f)
+                    w.facingDx = cos(nextAng).toFloat()
+                    w.facingDy = sin(nextAng).toFloat()
+                }
+
+                // Pre-compute active floor map so nearby awake characters gently avoid overlapping
+                val activeFloors = latestState.slots
+                    .filter { !latestState.isSlotSleeping(it.id) }
+                    .associate { it.id to effectiveFloorFor(it) }
+
+                fun steerToward(
+                    w: WalkerState,
+                    tx: Float,
+                    ty: Float,
+                    floor: Int,
+                    maxSpeed: Float,
+                    arrivalDist: Float,
+                    dt: Float,
+                    applySeparation: Boolean = true,
+                ): Boolean {
+                    val dx = tx - w.x
+                    val dy = ty - w.y
+                    val dist = hypot(dx, dy)
+                    if (dist <= arrivalDist) {
+                        val damp = (1f - dt * 10f).coerceIn(0f, 1f)
+                        w.vx *= damp
+                        w.vy *= damp
+                        if (hypot(w.vx, w.vy) < 0.02f) {
+                            w.vx = 0f
+                            w.vy = 0f
+                        }
+                        w.x = tx
+                        w.y = ty
+                        w.isWalking = false
+                        w.walkBlend += (0f - w.walkBlend) * (dt * 7.5f).coerceIn(0f, 1f)
+                        return true
+                    }
+
+                    val slowRadius = 0.52f
+                    val targetSpeed = maxSpeed * (dist / slowRadius).coerceIn(0.18f, 1f)
+                    var desiredVx = (dx / dist) * targetSpeed
+                    var desiredVy = (dy / dist) * targetSpeed
+
+                    // Soft separation push keeps characters neatly spaced instead of stacking
+                    if (applySeparation) {
+                        var sepX = 0f
+                        var sepY = 0f
+                        walkers.values.forEach { other ->
+                            if (other.slotId != w.slotId && activeFloors[other.slotId] == floor) {
+                                val ox = w.x - other.x
+                                val oy = w.y - other.y
+                                val od = hypot(ox, oy)
+                                if (od > 0.001f && od < 0.62f) {
+                                    val push = ((0.62f - od) / 0.62f) * 0.34f
+                                    sepX += (ox / od) * push
+                                    sepY += (oy / od) * push
+                                }
+                            }
+                        }
+                        desiredVx += sepX
+                        desiredVy += sepY
+                    }
+
+                    val accel = (dt * 5.2f).coerceIn(0f, 1f)
+                    w.vx += (desiredVx - w.vx) * accel
+                    w.vy += (desiredVy - w.vy) * accel
+
+                    val speed = hypot(w.vx, w.vy)
+                    if (speed > maxSpeed * 1.15f) {
+                        val s = (maxSpeed * 1.15f) / speed
+                        w.vx *= s
+                        w.vy *= s
+                    }
+
+                    val (safeX, safeY) = OfficeFloorPlan.keepInSafeWalkSpace(
+                        floor,
+                        w.x + w.vx * dt,
+                        w.y + w.vy * dt,
+                    )
+                    w.x = safeX
+                    w.y = safeY
+
+                    val actualSpeed = hypot(w.vx, w.vy)
+                    if (actualSpeed > 0.04f) {
+                        turnToward(w, w.vx, w.vy, dt, rate = 7.8f)
+                    }
+                    val speedNorm = (actualSpeed / maxSpeed).coerceIn(0f, 1f)
+                    w.walkBlend += (speedNorm - w.walkBlend) * (dt * 7.5f).coerceIn(0f, 1f)
+                    w.walkPhase += dt * (w.strideCadence * (0.35f + speedNorm * 0.85f))
+                    w.isWalking = w.walkBlend > 0.14f
+                    return false
+                }
+
                 var billiardWalkIdx = 0
                 var swimWalkIdx = 0
                 var toiletWalkIdx = 0
@@ -267,6 +379,9 @@ fun Office3DCanvas(
                             w.x += dx * lerpT
                             w.y += dy * lerpT
                         }
+                        w.vx = 0f
+                        w.vy = 0f
+                        w.walkBlend = 0f
                         w.isWalking = false
                         w.isToiletPose = false
                         w.isWashingHands = false
@@ -283,52 +398,26 @@ fun Office3DCanvas(
                         w.isWashingHands = false
                     }
                     val hasActiveBubble = latestState.activeBubbles.containsKey(slot.id)
-                    val lerpT = (dt * 3.8f).coerceIn(0f, 1f)
 
                     when (activity) {
                         CharacterActivity.BILLIARD -> {
                             val bSlot = billiardWalkIdx++
                             val (bx, by) = OfficeFloorPlan.billiardSpotFor(bSlot)
-                            val dx = bx - w.x
-                            val dy = by - w.y
-                            val dist = hypot(dx, dy)
-                            if (dist < 0.06f) {
-                                w.x = bx
-                                w.y = by
-                                w.isWalking = false
-                                w.facingDx = if (bSlot % 2 == 0) 1f else -1f
-                                w.facingDy = 0f
-                            } else {
-                                val nx = w.x + dx * lerpT
-                                val ny = w.y + dy * lerpT
-                                val (safeX, safeY) = OfficeFloorPlan.pushOutsideBilliardTable(nx, ny)
-                                w.x = safeX
-                                w.y = safeY
-                                w.isWalking = true
-                                w.facingDx = dx
-                                w.facingDy = dy
+                            val arrived = steerToward(w, bx, by, floor = 2, maxSpeed = 1.05f, arrivalDist = 0.07f, dt = dt, applySeparation = false)
+                            if (arrived) {
+                                turnToward(w, if (bSlot % 2 == 0) 1f else -1f, 0f, dt, rate = 8.5f)
                             }
                             w.isTalking = hasActiveBubble
-                            w.walkPhase += dt * (if (w.isWalking) 7.0f else 2.0f)
                             w.wasSleeping = false
                             return@forEachIndexed
                         }
                         CharacterActivity.COFFEE -> {
                             val (cx, cy) = OfficeFloorPlan.coffeeSpotFor(idx)
-                            val dx = cx - w.x
-                            val dy = cy - w.y
-                            w.x += dx * lerpT
-                            w.y += dy * lerpT
-                            w.isWalking = hypot(dx, dy) > 0.14f
-                            if (w.isWalking) {
-                                w.facingDx = dx
-                                w.facingDy = dy
-                            } else {
-                                w.facingDx = -1f
-                                w.facingDy = 0.2f
+                            val arrived = steerToward(w, cx, cy, floor = 1, maxSpeed = 1.02f, arrivalDist = 0.09f, dt = dt)
+                            if (arrived) {
+                                turnToward(w, -1f, 0.25f, dt, rate = 6.5f)
                             }
                             w.isTalking = hasActiveBubble
-                            w.walkPhase += dt * (if (w.isWalking) 7.0f else 1.8f)
                             w.wasSleeping = false
                             return@forEachIndexed
                         }
@@ -337,6 +426,9 @@ fun Office3DCanvas(
                             val (sx, sy) = OfficeFloorPlan.swimSpotFor(sSlot, timeSec)
                             w.x = sx
                             w.y = sy
+                            w.vx = 0f
+                            w.vy = 0f
+                            w.walkBlend = 0f
                             w.isWalking = false
                             w.isTalking = false
                             w.walkPhase += dt * 4.5f
@@ -352,75 +444,50 @@ fun Office3DCanvas(
                             } else {
                                 OfficeFloorPlan.toiletStallSpotFor(tSlot)
                             }
-                            val dx = tx - w.x
-                            val dy = ty - w.y
-                            val dist = hypot(dx, dy)
-                            if (dist < 0.08f) {
-                                w.x = tx
-                                w.y = ty
-                                w.isWalking = false
+                            val arrived = steerToward(w, tx, ty, floor = 1, maxSpeed = 1.08f, arrivalDist = 0.07f, dt = dt, applySeparation = false)
+                            if (arrived) {
                                 w.isToiletPose = !washingPhase
                                 w.isWashingHands = washingPhase
-                                w.facingDx = 0f
-                                w.facingDy = 1f
+                                turnToward(w, 0f, 1f, dt, rate = 8.0f)
                             } else {
-                                w.x += dx * lerpT
-                                w.y += dy * lerpT
-                                w.isWalking = true
                                 w.isToiletPose = false
                                 w.isWashingHands = false
-                                w.facingDx = dx
-                                w.facingDy = dy
                             }
                             w.isTalking = !w.isToiletPose && hasActiveBubble
-                            w.walkPhase += dt * (if (w.isWalking) 7.2f else 1.8f)
                             w.wasSleeping = false
                             return@forEachIndexed
                         }
                         CharacterActivity.CHATTING -> {
                             val cSlot = chatWalkIdx++
                             val spot = OfficeFloorPlan.chatPairSpotFor(cSlot / 2, (cSlot % 2) == 1)
-                            val dx = spot.x - w.x
-                            val dy = spot.y - w.y
-                            val dist = hypot(dx, dy)
-                            if (dist < 0.10f) {
-                                w.x = spot.x
-                                w.y = spot.y
-                                w.isWalking = false
+                            val arrived = steerToward(w, spot.x, spot.y, floor = spot.floor, maxSpeed = 1.02f, arrivalDist = 0.08f, dt = dt, applySeparation = false)
+                            if (arrived) {
                                 w.isTalking = true
-                                w.facingDx = spot.partnerX - w.x
-                                w.facingDy = spot.partnerY - w.y
+                                turnToward(w, spot.partnerX - w.x, spot.partnerY - w.y, dt, rate = 8.2f)
                             } else {
-                                val nx = w.x + dx * lerpT
-                                val ny = w.y + dy * lerpT
-                                val (safeX, safeY) = if (spot.floor == 2) {
-                                    OfficeFloorPlan.pushOutsideBilliardTable(nx, ny)
-                                } else {
-                                    OfficeFloorPlan.pushOutsidePoolWater(nx, ny)
-                                }
-                                w.x = safeX
-                                w.y = safeY
-                                w.isWalking = true
                                 w.isTalking = false
-                                w.facingDx = dx
-                                w.facingDy = dy
                             }
-                            w.walkPhase += dt * (if (w.isWalking) 7.0f else 2.2f)
                             w.wasSleeping = false
                             return@forEachIndexed
                         }
                         else -> Unit
                     }
 
-                    val b = OfficeFloorPlan.boundsFor(slot.zone)
+                    val wps = OfficeFloorPlan.waypointsFor(slot.zone)
                     if (w.wasSleeping) {
-                        val wakeX = b.xMin + ((slot.id * 37) % 100) / 100f * (b.xMax - b.xMin)
-                        val wakeY = b.yMin + ((slot.id * 53) % 100) / 100f * (b.yMax - b.yMin)
-                        w.x = wakeX
-                        w.y = wakeY
-                        w.targetX = wakeX
-                        w.targetY = wakeY
-                        w.waitSec = 0.5f
+                        val wakeIdx = (slot.id - 1).coerceAtLeast(0) % wps.size
+                        val nextIdx = (wakeIdx + 1) % wps.size
+                        val (wx, wy) = wps[wakeIdx]
+                        val (nx, ny) = wps[nextIdx]
+                        w.x = wx
+                        w.y = wy
+                        w.vx = 0f
+                        w.vy = 0f
+                        w.walkBlend = 0f
+                        w.waypointIdx = nextIdx
+                        w.targetX = nx
+                        w.targetY = ny
+                        w.waitSec = 0.9f
                         w.wasSleeping = false
                     }
 
@@ -428,39 +495,32 @@ fun Office3DCanvas(
 
                     if (w.waitSec > 0f) {
                         w.waitSec -= dt
+                        w.vx *= (1f - dt * 10f).coerceIn(0f, 1f)
+                        w.vy *= (1f - dt * 10f).coerceIn(0f, 1f)
+                        w.walkBlend += (0f - w.walkBlend) * (dt * 7.5f).coerceIn(0f, 1f)
                         w.isWalking = false
-                        w.walkPhase += dt * 1.6f
+                        // Gently glance ahead toward next waypoint while pausing
+                        if (w.waitSec < 0.7f) {
+                            turnToward(w, w.targetX - w.x, w.targetY - w.y, dt, rate = 3.2f)
+                        }
                     } else {
-                        val dx = w.targetX - w.x
-                        val dy = w.targetY - w.y
-                        val dist = hypot(dx, dy)
-                        if (dist < 0.08f) {
-                            val hash = sin((timeSec * 11.7f + slot.id * 31.3f).toDouble()).toFloat() * 0.5f + 0.5f
-                            val hash2 = sin((timeSec * 7.3f + slot.id * 19.1f).toDouble()).toFloat() * 0.5f + 0.5f
-                            val rawTX = b.xMin + hash * (b.xMax - b.xMin)
-                            val rawTY = b.yMin + hash2 * (b.yMax - b.yMin)
-                            val (safeTX, safeTY) = when (slot.zone.floor) {
-                                2 -> OfficeFloorPlan.pushOutsideBilliardTable(rawTX, rawTY)
-                                else -> OfficeFloorPlan.pushOutsidePoolWater(rawTX, rawTY)
-                            }
-                            w.targetX = safeTX
-                            w.targetY = safeTY
-                            w.waitSec = 1.6f + hash * 2.4f
-                            w.isWalking = false
-                        } else {
-                            val speed = 0.55f
-                            val nextX = w.x + (dx / dist) * speed * dt
-                            val nextY = w.y + (dy / dist) * speed * dt
-                            val (safeX, safeY) = when (slot.zone.floor) {
-                                2 -> OfficeFloorPlan.pushOutsideBilliardTable(nextX, nextY)
-                                else -> OfficeFloorPlan.pushOutsidePoolWater(nextX, nextY)
-                            }
-                            w.x = safeX
-                            w.y = safeY
-                            w.facingDx = dx
-                            w.facingDy = dy
-                            w.walkPhase += dt * 7.5f
-                            w.isWalking = true
+                        val arrived = steerToward(
+                            w = w,
+                            tx = w.targetX,
+                            ty = w.targetY,
+                            floor = slot.zone.floor,
+                            maxSpeed = 0.74f,
+                            arrivalDist = 0.10f,
+                            dt = dt,
+                            applySeparation = true,
+                        )
+                        if (arrived) {
+                            w.waypointIdx = (w.waypointIdx + 1) % wps.size
+                            val (nextX, nextY) = wps[w.waypointIdx]
+                            w.targetX = nextX
+                            w.targetY = nextY
+                            // Natural varied pause length at each room station
+                            w.waitSec = 1.6f + ((slot.id * 7 + w.waypointIdx * 3) % 5) * 0.45f
                         }
                     }
                 }
@@ -623,6 +683,7 @@ fun Office3DCanvas(
                     isWashingHands = !sleeping && w.isWashingHands,
                     facingDx = w.facingDx,
                     facingDy = w.facingDy,
+                    walkBlend = w.walkBlend,
                     billiardSlotIndex = if (isSwimNow) sIdx else bIdx,
                     sleepAlongY = spot.alongY,
                     sleepNeedsMattress = false,
@@ -717,6 +778,7 @@ fun Office3DCanvas(
                         isWashingHands = sc.isWashingHands,
                         facingDx = sc.facingDx,
                         facingDy = sc.facingDy,
+                        walkBlend = sc.walkBlend,
                     )
                 }
             }
@@ -772,13 +834,25 @@ fun Office3DCanvas(
                     floorCam.project(sc.x, sc.y, sitHeadZ + 0.12f)
                 }
                 else -> {
+                    val fLen = hypot(sc.facingDx, sc.facingDy)
+                    val fwdX = if (fLen > 0.001f) sc.facingDx / fLen else 0f
+                    val fwdY = if (fLen > 0.001f) sc.facingDy / fLen else 1f
+                    val wb = if (sc.isToiletPose || sc.isWashingHands) 0f else sc.walkBlend.coerceIn(0f, 1f)
+                    val strideWave = sin(sc.walkPhase.toDouble()).toFloat()
+                    val idleBreath = sin((timeSec * 2.1f + sc.slotId * 0.9f).toDouble()).toFloat()
                     val talkWave = if (sc.isTalking) sin((timeSec * 7.8f + sc.slotId * 1.3f).toDouble()).toFloat() else 0f
                     val bob = when {
-                        sc.isWalking -> abs(sin(sc.walkPhase.toDouble()).toFloat()) * 0.026f
+                        wb > 0.02f -> abs(strideWave) * 0.028f * wb + idleBreath * 0.004f * (1f - wb)
                         sc.isTalking -> abs(talkWave) * 0.012f
-                        else -> sin(sc.walkPhase * 0.5).toFloat() * 0.008f
+                        else -> idleBreath * 0.007f
                     }
-                    floorCam.project(sc.x, sc.y, sc.z + 0.93f + bob + 0.12f)
+                    val forwardLean = 0.042f * wb * 1.35f
+                    val lateralSway = strideWave * 0.014f * wb
+                    floorCam.project(
+                        sc.x + fwdX * forwardLean - fwdY * lateralSway,
+                        sc.y + fwdY * forwardLean + fwdX * lateralSway,
+                        sc.z + 0.93f + bob + 0.12f,
+                    )
                 }
             }
 

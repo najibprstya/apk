@@ -25,18 +25,27 @@ import com.example.ui.theme.MusengTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: OfficeViewModel by viewModels()
+    private var lastChatSlotId: Int = 1
 
     private val slotActivityLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
+            var switchTargetId = -1
             if (data != null) {
                 val slotId = data.getIntExtra(BaseSlotActivity.EXTRA_SLOT_ID, -1)
                 val linked = data.getBooleanExtra(BaseSlotActivity.EXTRA_MUSE_LINKED, false)
+                switchTargetId = data.getIntExtra(BaseSlotActivity.EXTRA_SWITCH_TO_SLOT_ID, -1)
                 if (slotId > 0 && linked) {
                     viewModel.linkMuseAi(slotId, "muse.ai", null)
                 }
             }
             viewModel.reloadSlots()
+            if (switchTargetId in 1..10) {
+                val targetSlot = viewModel.uiState.value.slots.find { it.id == switchTargetId }
+                if (targetSlot != null) {
+                    window.decorView.post { launchSlot(targetSlot, noAnim = true) }
+                }
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,7 +105,14 @@ class MainActivity : ComponentActivity() {
                     onBroadcastHeadline = { viewModel.broadcastHeadline(it) },
                     onOpenAbout = { viewModel.setShowAbout(true) },
                     onOpenManage = { viewModel.setShowManageSheet(true) },
-                    onOpenChat = { viewModel.openChatDialog() },
+                    onOpenChat = {
+                        val preferred = state.slots.find { it.id == lastChatSlotId }
+                            ?: state.slots.firstOrNull { it.museAiLinked }
+                            ?: state.slots.firstOrNull()
+                        if (preferred != null) {
+                            launchSlot(preferred)
+                        }
+                    },
                     onWakeAll = { viewModel.wakeAllSlots() },
                     onSleepAll = { viewModel.sleepAllSlots() },
                 )
@@ -122,7 +138,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onChatSlot = { slot ->
                             viewModel.setShowManageSheet(false)
-                            viewModel.openChatDialog(slot.id)
+                            launchSlot(slot)
                         },
                         onToggleFavorite = { slot -> viewModel.toggleFavorite(slot) },
                         onResetDefaults = { viewModel.resetAllSlots() },
@@ -181,7 +197,8 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshNewsIfStale24h()
     }
 
-    private fun launchSlot(slot: AccountSlot, initialPrompt: String? = null) {
+    private fun launchSlot(slot: AccountSlot, initialPrompt: String? = null, noAnim: Boolean = false) {
+        lastChatSlotId = slot.id
         val targetUrl = BaseSlotActivity.normalizeMuseUrl(slot.url)
         val intent = Intent(this, slotActivityClass(slot.id)).apply {
             putExtra(BaseSlotActivity.EXTRA_SLOT_URL, targetUrl)
@@ -189,7 +206,11 @@ class MainActivity : ComponentActivity() {
             if (!initialPrompt.isNullOrBlank()) {
                 putExtra(BaseSlotActivity.EXTRA_INITIAL_PROMPT, initialPrompt.trim())
             }
+            if (noAnim) {
+                addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
         }
         slotActivityLauncher.launch(intent)
     }
 }
+
