@@ -180,6 +180,7 @@ data class NetworkProxyConfig(
     val autoFailoverEnabled: Boolean = true,
     val isAutoProxyActive: Boolean = false,
     val lastAutoNodeLabel: String = "",
+    val geoCacheClearEpoch: Long = 0L,
     val profiles: Map<String, ProxyServerProfile> = defaultProfiles(),
     val updatedAtMs: Long = 0L,
 ) {
@@ -259,7 +260,10 @@ data class PublicProxyCandidate(
     val key: String get() = "$host:$port"
 
     val stabilityScore: Long
-        get() = latencyMs + jitterMs + (if (protocol == ProxyProtocol.HTTP) 0L else 35L) - (uptimePct.coerceIn(0, 100) / 5L)
+        get() = latencyMs +
+            (jitterMs * 2L) +
+            (if (protocol == ProxyProtocol.SOCKS5) 0L else 60L) -
+            (uptimePct.coerceIn(0, 100) / 4L)
 
     val label: String
         get() = listOf(
@@ -288,14 +292,29 @@ data class AutoProxyScanResult(
 }
 
 /**
- * Lightweight local loopback HTTP/CONNECT proxy relay on 127.0.0.1 for SOCKS5 upstreams.
- * Note: Standard HTTP/HTTPS proxies (with or without Basic auth) are handled natively by
- * Chromium ProxyController + WebViewClient.onReceivedHttpAuthRequest without needing a relay.
+ * Resilient local loopback HTTP/CONNECT proxy relay on 127.0.0.1 supporting:
+ * - Both SOCKS5 (ATYP=0x03 remote DNS, zero X-Forwarded-For leak) and HTTP/HTTPS upstreams
+ * - Preemptive Proxy-Authorization injection (avoids Chromium 407 retry drops)
+ * - Automatic multi-node upstream failover with per-node cooldown when running with a verified pool
+ * - Clean half-duplex stream pumping without corrupting active TLS tunnels on errors
  */
-class LocalProxyRelay(private val upstream: ProxyServerProfile) {
+class LocalProxyRelay(
+    upstreamPool: List<ProxyServerProfile>,
+    private val onNodeRotated: ((ProxyServerProfile) -> Unit)? = null,
+) {
+    constructor(upstream: ProxyServerProfile) : this(listOf(upstream), null)
+
     private val running = AtomicBoolean(true)
-    private val serverSocket = ServerSocket(0, 64, InetAddress.getLoopbackAddress())
+    private val serverSocket = ServerSocket(0, 128, InetAddress.getLoopbackAddress())
     private val executor: ExecutorService = Executors.newCachedThreadPool()
+    private val pool: MutableList<ProxyServerProfile> = upstreamPool
+        .filter { it.isValid }
+        .distinctBy { "${it.cleanHost}:${it.port}:${it.protocol.name}" }
+        .toMutableList()
+    private val poolLock = Any()
+    private var activeIndex = 0
+    private val cooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val openSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
 
     val localPort: Int get() = serverSocket.localPort
     val localProxyRule: String get() = "http://127.0.0.1:$localPort"
@@ -305,6 +324,7 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
             while (running.get() && !serverSocket.isClosed) {
                 try {
                     val client = serverSocket.accept()
+                    openSockets.add(client)
                     executor.execute { handleClient(client) }
                 } catch (_: Exception) {
                     if (!running.get()) break
@@ -313,17 +333,77 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
         }
     }
 
+    fun updatePool(newPool: List<ProxyServerProfile>) {
+        val cleaned = newPool.filter { it.isValid }.distinctBy { "${it.cleanHost}:${it.port}:${it.protocol.name}" }
+        if (cleaned.isEmpty()) return
+        synchronized(poolLock) {
+            pool.clear()
+            pool.addAll(cleaned)
+            activeIndex = 0
+            cooldownUntilMs.clear()
+        }
+    }
+
+    fun activeUpstream(): ProxyServerProfile? = synchronized(poolLock) {
+        pool.getOrNull(activeIndex)
+    }
+
     fun stop() {
         running.set(false)
         runCatching { serverSocket.close() }
+        openSockets.forEach { sock -> runCatching { sock.close() } }
+        openSockets.clear()
         runCatching { executor.shutdownNow() }
+    }
+
+    private fun orderedCandidates(): List<ProxyServerProfile> = synchronized(poolLock) {
+        if (pool.isEmpty()) return@synchronized emptyList()
+        val now = System.currentTimeMillis()
+        val n = pool.size
+        val rotated = (0 until n).map { offset -> pool[(activeIndex + offset) % n] }
+        val healthy = rotated.filter { (cooldownUntilMs[nodeKey(it)] ?: 0L) <= now }
+        healthy.ifEmpty { rotated }
+    }
+
+    private fun nodeKey(p: ProxyServerProfile): String = "${p.cleanHost}:${p.port}:${p.protocol.name}"
+
+    private fun markNodeFailed(p: ProxyServerProfile) {
+        val key = nodeKey(p)
+        cooldownUntilMs[key] = System.currentTimeMillis() + 45_000L
+        synchronized(poolLock) {
+            if (pool.size > 1 && pool.getOrNull(activeIndex)?.let { nodeKey(it) } == key) {
+                val now = System.currentTimeMillis()
+                val nextIdx = (1 until pool.size)
+                    .map { (activeIndex + it) % pool.size }
+                    .firstOrNull { (cooldownUntilMs[nodeKey(pool[it])] ?: 0L) <= now }
+                if (nextIdx != null) {
+                    activeIndex = nextIdx
+                    val nextProf = pool[nextIdx]
+                    runCatching { onNodeRotated?.invoke(nextProf) }
+                }
+            }
+        }
+    }
+
+    private fun markNodeHealthy(p: ProxyServerProfile) {
+        val key = nodeKey(p)
+        cooldownUntilMs.remove(key)
+        synchronized(poolLock) {
+            val idx = pool.indexOfFirst { nodeKey(it) == key }
+            if (idx >= 0 && idx != activeIndex) {
+                activeIndex = idx
+                runCatching { onNodeRotated?.invoke(p) }
+            }
+        }
     }
 
     private fun handleClient(client: Socket) {
         var remote: Socket? = null
+        var tunnelEstablished = false
         try {
             client.soTimeout = 25_000
             client.tcpNoDelay = true
+            client.keepAlive = true
             val clientIn = client.getInputStream()
             val clientOut = client.getOutputStream()
 
@@ -338,12 +418,22 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
 
             if (method == "CONNECT") {
                 val (dstHost, dstPort) = parseHostPort(target, defaultPort = 443) ?: return
-                remote = openUpstreamTunnel(dstHost, dstPort)
+                val (openedSock, _) = openUpstreamTunnelWithFailover(dstHost, dstPort)
+                remote = openedSock
+                openSockets.add(openedSock)
                 clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                 clientOut.flush()
-                client.soTimeout = 0
-                remote.soTimeout = 0
-                pumpBidirectional(client, clientIn, clientOut, remote, remote.getInputStream(), remote.getOutputStream())
+                tunnelEstablished = true
+                client.soTimeout = 120_000
+                openedSock.soTimeout = 120_000
+                pumpBidirectional(
+                    client,
+                    clientIn,
+                    clientOut,
+                    openedSock,
+                    openedSock.getInputStream(),
+                    openedSock.getOutputStream(),
+                )
             } else {
                 val uri = runCatching { java.net.URI(target) }.getOrNull()
                 val hostHeader = lines.firstOrNull { it.startsWith("Host:", ignoreCase = true) }
@@ -351,29 +441,49 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
                 val hostPortRaw = uri?.authority?.takeIf { it.isNotBlank() } ?: hostHeader
                 val (dstHost, dstPort) = parseHostPort(hostPortRaw, defaultPort = 80) ?: return
 
-                if (upstream.protocol == ProxyProtocol.HTTP) {
-                    remote = connectUpstreamSocket(12_000)
-                    val remOut = remote.getOutputStream()
+                val candidates = orderedCandidates()
+                if (candidates.isEmpty()) throw IllegalStateException("No proxy server configured")
+                var lastErr: Exception? = null
+                var connectedSock: Socket? = null
+                var usedProfile: ProxyServerProfile? = null
+                for (candidate in candidates) {
+                    if (!running.get()) break
+                    try {
+                        val s = if (candidate.protocol == ProxyProtocol.HTTP) {
+                            connectUpstreamSocket(candidate, 7_500)
+                        } else {
+                            openSocks5Tunnel(candidate, dstHost, dstPort)
+                        }
+                        connectedSock = s
+                        usedProfile = candidate
+                        break
+                    } catch (e: Exception) {
+                        lastErr = e
+                        markNodeFailed(candidate)
+                    }
+                }
+                val activeSock = connectedSock ?: throw (lastErr ?: IllegalStateException("Upstream proxy unavailable"))
+                val prof = usedProfile!!
+                remote = activeSock
+                openSockets.add(activeSock)
+                markNodeHealthy(prof)
+
+                val remOut = activeSock.getOutputStream()
+                if (prof.protocol == ProxyProtocol.HTTP) {
                     val filteredLines = lines.filterNot {
                         it.startsWith("Proxy-Connection:", ignoreCase = true) ||
                             it.startsWith("Proxy-Authorization:", ignoreCase = true)
                     }.toMutableList()
-                    if (upstream.hasAuth) {
+                    if (prof.hasAuth) {
                         val token = Base64.getEncoder().encodeToString(
-                            "${upstream.username.trim()}:${upstream.password}".toByteArray(StandardCharsets.UTF_8),
+                            "${prof.username.trim()}:${prof.password}".toByteArray(StandardCharsets.UTF_8),
                         )
                         filteredLines.add("Proxy-Authorization: Basic $token")
                     }
                     filteredLines.add("Connection: close")
                     val rebuilt = filteredLines.joinToString("\r\n") + "\r\n\r\n"
                     remOut.write(rebuilt.toByteArray(StandardCharsets.US_ASCII))
-                    remOut.flush()
-                    client.soTimeout = 0
-                    remote.soTimeout = 0
-                    pumpBidirectional(client, clientIn, clientOut, remote, remote.getInputStream(), remOut)
                 } else {
-                    remote = openUpstreamTunnel(dstHost, dstPort)
-                    val remOut = remote.getOutputStream()
                     val pathWithQuery = buildString {
                         append(uri?.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
                         uri?.rawQuery?.takeIf { it.isNotEmpty() }?.let { append("?").append(it) }
@@ -386,35 +496,68 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
                         }
                     }
                     remOut.write((rebuiltHeaders.joinToString("\r\n") + "\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
-                    remOut.flush()
-                    client.soTimeout = 0
-                    remote.soTimeout = 0
-                    pumpBidirectional(client, clientIn, clientOut, remote, remote.getInputStream(), remOut)
                 }
+                remOut.flush()
+                tunnelEstablished = true
+                client.soTimeout = 120_000
+                activeSock.soTimeout = 120_000
+                pumpBidirectional(client, clientIn, clientOut, activeSock, activeSock.getInputStream(), remOut)
             }
         } catch (_: Exception) {
-            runCatching {
-                client.getOutputStream().write(
-                    "HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray(StandardCharsets.US_ASCII),
-                )
+            if (!tunnelEstablished && !client.isClosed) {
+                runCatching {
+                    client.getOutputStream().write(
+                        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .toByteArray(StandardCharsets.US_ASCII),
+                    )
+                    client.getOutputStream().flush()
+                }
             }
         } finally {
+            openSockets.remove(client)
+            remote?.let { openSockets.remove(it) }
             runCatching { remote?.close() }
             runCatching { client.close() }
         }
     }
 
-    private fun connectUpstreamSocket(timeoutMs: Int): Socket {
-        val upHost = upstream.cleanHost
-        val upPort = upstream.port ?: 8080
+    private fun openUpstreamTunnelWithFailover(
+        dstHost: String,
+        dstPort: Int,
+    ): Pair<Socket, ProxyServerProfile> {
+        val candidates = orderedCandidates()
+        if (candidates.isEmpty()) throw IllegalStateException("No upstream proxy configured")
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            if (!running.get()) break
+            try {
+                val sock = if (candidate.protocol == ProxyProtocol.SOCKS5) {
+                    openSocks5Tunnel(candidate, dstHost, dstPort)
+                } else {
+                    openHttpConnectTunnel(candidate, dstHost, dstPort)
+                }
+                markNodeHealthy(candidate)
+                return sock to candidate
+            } catch (e: Exception) {
+                lastError = e
+                markNodeFailed(candidate)
+            }
+        }
+        throw (lastError ?: IllegalStateException("All upstream proxy nodes failed"))
+    }
+
+    private fun connectUpstreamSocket(profile: ProxyServerProfile, timeoutMs: Int): Socket {
+        val upHost = profile.cleanHost
+        val upPort = profile.port ?: 8080
         // Prefer IPv4 on mobile/carrier networks so dead IPv6 routes never stall CONNECT for seconds
         val targetAddr = resolvePreferredAddress(upHost, upPort)
         return Socket().apply {
             tcpNoDelay = true
+            keepAlive = true
             receiveBufferSize = 65536
             sendBufferSize = 65536
             connect(targetAddr, timeoutMs)
-            soTimeout = 15_000
+            soTimeout = 12_000
         }
     }
 
@@ -424,16 +567,12 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
         return if (ipv4 != null) InetSocketAddress(ipv4, port) else InetSocketAddress(host, port)
     }
 
-    private fun openUpstreamTunnel(dstHost: String, dstPort: Int): Socket {
-        return if (upstream.protocol == ProxyProtocol.SOCKS5) {
-            openSocks5Tunnel(dstHost, dstPort)
-        } else {
-            openHttpConnectTunnel(dstHost, dstPort)
-        }
-    }
-
-    private fun openHttpConnectTunnel(dstHost: String, dstPort: Int): Socket {
-        val sock = connectUpstreamSocket(12_000)
+    private fun openHttpConnectTunnel(
+        profile: ProxyServerProfile,
+        dstHost: String,
+        dstPort: Int,
+    ): Socket {
+        val sock = connectUpstreamSocket(profile, 7_500)
         try {
             val out = sock.getOutputStream()
             val input = sock.getInputStream()
@@ -441,9 +580,9 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
             sb.append("CONNECT ").append(dstHost).append(":").append(dstPort).append(" HTTP/1.1\r\n")
             sb.append("Host: ").append(dstHost).append(":").append(dstPort).append("\r\n")
             sb.append("Proxy-Connection: keep-alive\r\n")
-            if (upstream.hasAuth) {
+            if (profile.hasAuth) {
                 val token = Base64.getEncoder().encodeToString(
-                    "${upstream.username.trim()}:${upstream.password}".toByteArray(StandardCharsets.UTF_8),
+                    "${profile.username.trim()}:${profile.password}".toByteArray(StandardCharsets.UTF_8),
                 )
                 sb.append("Proxy-Authorization: Basic ").append(token).append("\r\n")
             }
@@ -465,12 +604,16 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
         }
     }
 
-    private fun openSocks5Tunnel(dstHost: String, dstPort: Int): Socket {
-        val sock = connectUpstreamSocket(12_000)
+    private fun openSocks5Tunnel(
+        profile: ProxyServerProfile,
+        dstHost: String,
+        dstPort: Int,
+    ): Socket {
+        val sock = connectUpstreamSocket(profile, 7_500)
         try {
             val out = sock.getOutputStream()
             val input = sock.getInputStream()
-            val hasAuth = upstream.hasAuth
+            val hasAuth = profile.hasAuth
 
             if (hasAuth) {
                 out.write(byteArrayOf(0x05, 0x02, 0x00, 0x02))
@@ -484,8 +627,8 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
             when (greet[1].toInt() and 0xFF) {
                 0x00 -> Unit
                 0x02 -> {
-                    val userBytes = upstream.username.trim().toByteArray(StandardCharsets.UTF_8)
-                    val passBytes = upstream.password.toByteArray(StandardCharsets.UTF_8)
+                    val userBytes = profile.username.trim().toByteArray(StandardCharsets.UTF_8)
+                    val passBytes = profile.password.toByteArray(StandardCharsets.UTF_8)
                     val authPacket = ByteArray(3 + userBytes.size + passBytes.size)
                     authPacket[0] = 0x01
                     authPacket[1] = userBytes.size.toByte()
@@ -501,7 +644,7 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
             }
 
             // Only send IPv4 ATYP=0x01 if dstHost is already a literal IPv4; otherwise send
-            // domain ATYP=0x03 so the remote SOCKS5 server resolves DNS without local stalls/leaks.
+            // domain ATYP=0x03 so the remote SOCKS5 server resolves DNS without local leaks.
             val ipv4 = parseIpv4Literal(dstHost)
 
             val reqPacket = if (ipv4 != null) {
@@ -611,11 +754,17 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
     ) {
         val f = executor.submit {
             copyLoop(in1, out2)
-            runCatching { remoteSock.shutdownOutput() }
+            runCatching { if (!remoteSock.isClosed) remoteSock.shutdownOutput() }
         }
         copyLoop(in2, out1)
-        runCatching { clientSock.shutdownOutput() }
-        runCatching { f.get() }
+        runCatching { if (!clientSock.isClosed) clientSock.shutdownOutput() }
+        try {
+            f.get(600, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            runCatching { clientSock.close() }
+            runCatching { remoteSock.close() }
+            f.cancel(true)
+        }
     }
 
     private fun parseIpv4Literal(host: String): ByteArray? {
@@ -633,10 +782,13 @@ class LocalProxyRelay(private val upstream: ProxyServerProfile) {
     private fun copyLoop(input: InputStream, output: OutputStream) {
         val buf = ByteArray(32768)
         try {
-            while (true) {
+            while (running.get()) {
                 val n = input.read(buf)
                 if (n <= 0) break
                 output.write(buf, 0, n)
+                if (input.available() == 0) {
+                    output.flush()
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -656,6 +808,85 @@ object NetworkProxyRepository {
 
     private fun verifiedNodesFile(context: Context): File =
         File(context.applicationContext.filesDir, VERIFIED_NODES_FILE_NAME)
+
+    /**
+     * Parses common proxy strings pasted by users into host/port/user/pass/protocol:
+     * - host:port
+     * - host:port:user:pass
+     * - user:pass@host:port
+     * - http://user:pass@host:port
+     * - socks5://host:port
+     */
+    fun parseProxyInputString(raw: String, regionKey: String): ProxyServerProfile? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        val hasScheme = s.contains("://")
+        val hasAt = s.contains('@')
+        val colonCount = s.count { it == ':' }
+        if (!hasScheme && !hasAt && colonCount == 0) return null
+
+        var protocol = ProxyProtocol.HTTP
+        var rest = s
+        if (hasScheme) {
+            val scheme = s.substringBefore("://").lowercase(Locale.US)
+            protocol = when {
+                scheme.startsWith("socks") -> ProxyProtocol.SOCKS5
+                else -> ProxyProtocol.HTTP
+            }
+            rest = s.substringAfter("://").trimEnd('/')
+        }
+
+        // Handle user:pass@host:port
+        if (rest.contains('@')) {
+            val authPart = rest.substringBeforeLast('@')
+            val hostPortPart = rest.substringAfterLast('@').substringBefore('/')
+            val (host, portText) = splitHostPortText(hostPortPart) ?: return null
+            val user = authPart.substringBefore(':')
+            val pass = if (authPart.contains(':')) authPart.substringAfter(':') else ""
+            return ProxyServerProfile(
+                regionKey = regionKey,
+                host = host,
+                portText = portText,
+                username = user,
+                password = pass,
+                protocol = protocol,
+            )
+        }
+
+        // Handle host:port:user:pass
+        val parts = rest.split(':')
+        if (parts.size == 4 && parts[1].toIntOrNull() in 1..65535) {
+            return ProxyServerProfile(
+                regionKey = regionKey,
+                host = parts[0].trim(),
+                portText = parts[1].trim(),
+                username = parts[2].trim(),
+                password = parts[3].trim(),
+                protocol = protocol,
+            )
+        }
+
+        // Handle host:port
+        if (parts.size == 2 && parts[1].toIntOrNull() in 1..65535) {
+            return ProxyServerProfile(
+                regionKey = regionKey,
+                host = parts[0].trim(),
+                portText = parts[1].trim(),
+                protocol = protocol,
+            )
+        }
+
+        return null
+    }
+
+    private fun splitHostPortText(raw: String): Pair<String, String>? {
+        val idx = raw.lastIndexOf(':')
+        if (idx <= 0) return null
+        val host = raw.substring(0, idx).trim()
+        val port = raw.substring(idx + 1).trim()
+        if (host.isEmpty() || port.toIntOrNull() !in 1..65535) return null
+        return host to port
+    }
 
     fun validateHostAndPort(host: String, portText: String): String? {
         val trimmed = host.trim()
@@ -719,6 +950,7 @@ object NetworkProxyRepository {
             autoFailoverEnabled = json.optBoolean("autoFailoverEnabled", true),
             isAutoProxyActive = if (wasUsingLegacy) false else json.optBoolean("isAutoProxyActive", false),
             lastAutoNodeLabel = if (wasUsingLegacy) "" else json.optString("lastAutoNodeLabel", ""),
+            geoCacheClearEpoch = json.optLong("geoCacheClearEpoch", 0L),
             profiles = profilesMap,
             updatedAtMs = json.optLong("updatedAtMs", 0L),
         )
@@ -756,6 +988,7 @@ object NetworkProxyRepository {
                 put("autoFailoverEnabled", toSave.autoFailoverEnabled)
                 put("isAutoProxyActive", toSave.isAutoProxyActive)
                 put("lastAutoNodeLabel", toSave.lastAutoNodeLabel)
+                put("geoCacheClearEpoch", toSave.geoCacheClearEpoch)
                 put("updatedAtMs", stamp)
                 put("profiles", profilesJson)
             }
@@ -1112,7 +1345,7 @@ object NetworkProxyRepository {
             val code = resp.code
             if (code == 407 || code >= 500) return@use false
             val snippet = resp.body?.charStream()?.let { reader ->
-                val buf = CharArray(1024)
+                val buf = CharArray(2048)
                 val n = reader.read(buf)
                 if (n > 0) String(buf, 0, n) else ""
             }.orEmpty()
@@ -1121,6 +1354,13 @@ object NetworkProxyRepository {
                 (low.contains("squid") && low.contains("access denied")) ||
                 low.contains("err_tunnel")
             if (isProxyGatewayError) return@use false
+            val isGeoBlocked = url.contains("muse.ai", ignoreCase = true) && (
+                low.contains("not available in your country") ||
+                    low.contains("not available in your region") ||
+                    low.contains("unsupported country") ||
+                    low.contains("service is not available")
+                )
+            if (isGeoBlocked) return@use false
             if (code in 200..399) return@use true
             allowCloudflareChallenge && code == 403
         }
@@ -1255,9 +1495,9 @@ object NetworkProxyRepository {
             .filterNot { it.key in excludeKeys }
             .distinctBy { "${it.host}:${it.port}:${it.protocol.name}" }
             .sortedWith(
-                compareBy<PublicProxyCandidate> { if (it.latencyMs > 0L) it.latencyMs else 1500L }
-                    .thenByDescending { it.uptimePct }
-                    .thenBy { if (it.protocol == ProxyProtocol.HTTP) 0 else 1 },
+                compareBy<PublicProxyCandidate> { if (it.protocol == ProxyProtocol.SOCKS5) 0 else 1 }
+                    .thenBy { if (it.latencyMs > 0L) it.latencyMs else 1500L }
+                    .thenByDescending { it.uptimePct },
             )
             .take(maxCandidatesToTest)
 
@@ -1270,7 +1510,7 @@ object NetworkProxyRepository {
             )
         }
 
-        onProgress("Tes ping TCP cepat ${deduped.size} node $countryLabel...")
+        onProgress("Tes ping TCP cepat ${deduped.size} node $countryLabel (prioritas SOCKS5 anti-bocor)...")
         val tcpSemaphore = Semaphore(36)
         val tcpTimeout = if (cc == "SG") 750 else 1150
         val reachable = coroutineScope {
@@ -1282,7 +1522,7 @@ object NetworkProxyRepository {
                     }
                 }
             }.awaitAll().filterNotNull().sortedWith(
-                compareBy<PublicProxyCandidate> { it.latencyMs + if (it.protocol == ProxyProtocol.HTTP) 0L else 25L }
+                compareBy<PublicProxyCandidate> { it.latencyMs + if (it.protocol == ProxyProtocol.SOCKS5) 0L else 45L }
                     .thenByDescending { it.uptimePct },
             )
         }
@@ -1297,7 +1537,7 @@ object NetworkProxyRepository {
         }
 
         val httpsPool = reachable.take(48)
-        onProgress("${reachable.size} node cepat • Uji stabilitas 3x ping & Muse AI ($countryLabel)...")
+        onProgress("${reachable.size} node cepat • Uji anonimitas IP, stabilitas 3x & Muse AI ($countryLabel)...")
         val httpsSemaphore = Semaphore(12)
         val verifiedAll = coroutineScope {
             httpsPool.map { candidate ->
@@ -1543,6 +1783,12 @@ object NetworkProxyRepository {
             if (exitIp.isEmpty()) return@runCatching null
             if (exitCountry.isNotEmpty() && exitCountry != expectedCountry) return@runCatching null
 
+            // Reject transparent HTTP proxies that inject X-Forwarded-For / Via / Forwarded headers
+            if (candidate.protocol == ProxyProtocol.HTTP) {
+                val leaky = isTransparentHttpProxyLeakingIp(client, exitIp)
+                if (leaky) return@runCatching null
+            }
+
             // Warm Google 204 + verify Muse AI
             val googleOk = probeEndpoint(client, "https://www.google.com/generate_204", allowCloudflareChallenge = false)
             if (!googleOk) return@runCatching null
@@ -1567,8 +1813,9 @@ object NetworkProxyRepository {
             val sortedPings = pingSamples.sorted()
             val medianPingMs = sortedPings[sortedPings.size / 2]
             val jitterMs = sortedPings.last() - sortedPings.first()
-            val maxAllowedPing = if (expectedCountry == "SG") 900L else 1400L
-            if (medianPingMs > maxAllowedPing) return@runCatching null
+            val maxAllowedPing = if (expectedCountry == "SG") 720L else 1200L
+            val maxAllowedJitter = if (expectedCountry == "SG") 350L else 500L
+            if (medianPingMs > maxAllowedPing || jitterMs > maxAllowedJitter) return@runCatching null
 
             val defaultTz = regionForVerifiedNode(exitCountry.ifBlank { expectedCountry }, candidate.verifiedTimeZone).defaultTimeZoneId
             candidate.copy(
@@ -1582,6 +1829,37 @@ object NetworkProxyRepository {
         }.also {
             relay?.stop()
         }.getOrNull()
+    }
+
+    private fun isTransparentHttpProxyLeakingIp(client: OkHttpClient, expectedExitIp: String): Boolean {
+        val checkClient = client.newBuilder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .build()
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://httpbin.org/headers")
+                .header("User-Agent", BROWSER_UA)
+                .build()
+            checkClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val headersObj = JSONObject(resp.body?.string().orEmpty()).optJSONObject("headers")
+                    ?: return@use false
+                val keys = headersObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val kl = k.lowercase(Locale.US)
+                    val v = headersObj.optString(k, "").trim()
+                    if (kl == "via" || kl == "forwarded" || kl == "x-real-ip" || kl == "client-ip") {
+                        return@use true
+                    }
+                    if (kl == "x-forwarded-for" && v.isNotEmpty() && !v.equals(expectedExitIp, ignoreCase = true)) {
+                        return@use true
+                    }
+                }
+                false
+            }
+        }.getOrDefault(false)
     }
 
     private fun buildLocalRelayClient(localPort: Int, timeoutSec: Long): OkHttpClient =
@@ -1623,31 +1901,57 @@ object NetworkProxyRepository {
     }
 
     fun buildTimeZoneLockScript(config: NetworkProxyConfig): String {
-        if (!config.isTimeZoneLockActive && !config.spoofLocale && !config.spoofGeolocation) return ""
-        val tzId = JSONObject.quote(config.activeTimeZoneId)
-        val localeTag = JSONObject.quote(config.selectedRegion.localeTag)
-        val langShort = config.selectedRegion.localeTag.substringBefore('-')
-        val langsJson = JSONArray(listOf(config.selectedRegion.localeTag, langShort, "en")).toString()
         val doTz = config.isTimeZoneLockActive
         val doLocale = config.spoofLocale && config.selectedRegion != RegionProfile.DEFAULT
         val doGeo = config.spoofGeolocation &&
             config.selectedRegion != RegionProfile.DEFAULT &&
             config.selectedRegion != RegionProfile.CUSTOM
+        val doBlockWebRtc = config.isProxyActive ||
+            (config.isTimeZoneLockActive && config.selectedRegion != RegionProfile.DEFAULT)
+        if (!doTz && !doLocale && !doGeo && !doBlockWebRtc) return ""
+
+        val tzId = JSONObject.quote(config.activeTimeZoneId)
+        val localeTag = JSONObject.quote(config.selectedRegion.localeTag)
+        val langShort = config.selectedRegion.localeTag.substringBefore('-')
+        val langsJson = JSONArray(listOf(config.selectedRegion.localeTag, langShort, "en")).toString()
         val lat = config.selectedRegion.latitude
         val lng = config.selectedRegion.longitude
+        val sig = JSONObject.quote("${config.activeTimeZoneId}|${config.selectedRegion.localeTag}|$doTz|$doLocale|$doGeo|$doBlockWebRtc")
 
         return """
             (function() {
-              if (window.__MUSENG_TZ_LOCK_APPLIED__ === $tzId) return;
-              window.__MUSENG_TZ_LOCK_APPLIED__ = $tzId;
+              if (window.__MUSENG_TZ_SIG__ === $sig) return;
+              window.__MUSENG_TZ_SIG__ = $sig;
               try {
+                if ($doBlockWebRtc) {
+                  var rtcProps = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate'];
+                  rtcProps.forEach(function(prop) {
+                    try {
+                      if (prop in window) {
+                        Object.defineProperty(window, prop, {
+                          get: function() { return undefined; },
+                          set: function() {},
+                          configurable: true
+                        });
+                      }
+                    } catch (e) {}
+                  });
+                }
                 if ($doTz) {
                   var LOCK_TZ = $tzId;
-                  var origDTF = Intl.DateTimeFormat;
+                  var origDTF = window.__MUSENG_ORIG_DTF__ || Intl.DateTimeFormat;
+                  window.__MUSENG_ORIG_DTF__ = origDTF;
+                  var origToLocaleString = window.__MUSENG_ORIG_TLS__ || Date.prototype.toLocaleString;
+                  window.__MUSENG_ORIG_TLS__ = origToLocaleString;
+                  var origToLocaleDateString = window.__MUSENG_ORIG_TLDS__ || Date.prototype.toLocaleDateString;
+                  window.__MUSENG_ORIG_TLDS__ = origToLocaleDateString;
+                  var origToLocaleTimeString = window.__MUSENG_ORIG_TLTS__ || Date.prototype.toLocaleTimeString;
+                  window.__MUSENG_ORIG_TLTS__ = origToLocaleTimeString;
+
                   function computeOffsetMinutes(dateObj) {
                     try {
-                      var utcStr = dateObj.toLocaleString('en-US', { timeZone: 'UTC' });
-                      var tzStr = dateObj.toLocaleString('en-US', { timeZone: LOCK_TZ });
+                      var utcStr = origToLocaleString.call(dateObj, 'en-US', { timeZone: 'UTC' });
+                      var tzStr = origToLocaleString.call(dateObj, 'en-US', { timeZone: LOCK_TZ });
                       var utcDate = new Date(utcStr);
                       var tzDate = new Date(tzStr);
                       return Math.round((utcDate.getTime() - tzDate.getTime()) / 60000);
@@ -1655,6 +1959,7 @@ object NetworkProxyRepository {
                       return 0;
                     }
                   }
+
                   var PatchedDTF = function(locales, options) {
                     var opts = Object.assign({}, options || {});
                     if (!opts.timeZone) opts.timeZone = LOCK_TZ;
@@ -1664,10 +1969,12 @@ object NetworkProxyRepository {
                   PatchedDTF.supportedLocalesOf = origDTF.supportedLocalesOf;
                   Intl.DateTimeFormat = PatchedDTF;
 
-                  var origResolved = origDTF.prototype.resolvedOptions;
+                  var origResolved = window.__MUSENG_ORIG_DTF_RES__ || origDTF.prototype.resolvedOptions;
+                  window.__MUSENG_ORIG_DTF_RES__ = origResolved;
                   origDTF.prototype.resolvedOptions = function() {
                     var res = origResolved.call(this);
                     res.timeZone = LOCK_TZ;
+                    if ($doLocale && !res.locale) res.locale = $localeTag;
                     return res;
                   };
 
@@ -1675,21 +1982,60 @@ object NetworkProxyRepository {
                     return computeOffsetMinutes(this);
                   };
 
-                  var origToLocaleString = Date.prototype.toLocaleString;
+                  function formatDateParts(dateObj) {
+                    var parts = new origDTF('en-US', {
+                      timeZone: LOCK_TZ,
+                      weekday: 'short',
+                      year: 'numeric',
+                      month: 'short',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                      hour12: false,
+                      timeZoneName: 'long'
+                    }).formatToParts(dateObj);
+                    var map = {};
+                    parts.forEach(function(p) { map[p.type] = p.value; });
+                    var hr = map.hour === '24' ? '00' : (map.hour || '00');
+                    var off = computeOffsetMinutes(dateObj);
+                    var sign = off <= 0 ? '+' : '-';
+                    var absOff = Math.abs(off);
+                    var gh = String(Math.floor(absOff / 60)).padStart(2, '0');
+                    var gm = String(absOff % 60).padStart(2, '0');
+                    var tzLabel = map.timeZoneName || LOCK_TZ;
+                    return {
+                      dateStr: (map.weekday || 'Mon') + ' ' + (map.month || 'Jan') + ' ' + (map.day || '01') + ' ' + (map.year || '2026'),
+                      timeStr: hr + ':' + (map.minute || '00') + ':' + (map.second || '00') + ' GMT' + sign + gh + gm + ' (' + tzLabel + ')'
+                    };
+                  }
+
+                  Date.prototype.toDateString = function() {
+                    if (isNaN(this.getTime())) return 'Invalid Date';
+                    return formatDateParts(this).dateStr;
+                  };
+                  Date.prototype.toTimeString = function() {
+                    if (isNaN(this.getTime())) return 'Invalid Date';
+                    return formatDateParts(this).timeStr;
+                  };
+                  Date.prototype.toString = function() {
+                    if (isNaN(this.getTime())) return 'Invalid Date';
+                    var p = formatDateParts(this);
+                    return p.dateStr + ' ' + p.timeStr;
+                  };
+
                   Date.prototype.toLocaleString = function(locales, options) {
                     var opts = Object.assign({}, options || {});
                     if (!opts.timeZone) opts.timeZone = LOCK_TZ;
                     return origToLocaleString.call(this, locales || ($doLocale ? $localeTag : undefined), opts);
                   };
 
-                  var origToLocaleDateString = Date.prototype.toLocaleDateString;
                   Date.prototype.toLocaleDateString = function(locales, options) {
                     var opts = Object.assign({}, options || {});
                     if (!opts.timeZone) opts.timeZone = LOCK_TZ;
                     return origToLocaleDateString.call(this, locales || ($doLocale ? $localeTag : undefined), opts);
                   };
 
-                  var origToLocaleTimeString = Date.prototype.toLocaleTimeString;
                   Date.prototype.toLocaleTimeString = function(locales, options) {
                     var opts = Object.assign({}, options || {});
                     if (!opts.timeZone) opts.timeZone = LOCK_TZ;
@@ -1699,6 +2045,19 @@ object NetworkProxyRepository {
                 if ($doLocale) {
                   Object.defineProperty(navigator, 'language', { get: function() { return $localeTag; }, configurable: true });
                   Object.defineProperty(navigator, 'languages', { get: function() { return $langsJson; }, configurable: true });
+                  ['NumberFormat', 'RelativeTimeFormat', 'Collator'].forEach(function(intlName) {
+                    try {
+                      var origCtor = window['__MUSENG_ORIG_' + intlName + '__'] || Intl[intlName];
+                      if (!origCtor) return;
+                      window['__MUSENG_ORIG_' + intlName + '__'] = origCtor;
+                      var patched = function(locales, options) {
+                        return new origCtor(locales || $localeTag, options);
+                      };
+                      patched.prototype = origCtor.prototype;
+                      patched.supportedLocalesOf = origCtor.supportedLocalesOf;
+                      Intl[intlName] = patched;
+                    } catch (e) {}
+                  });
                 }
                 if ($doGeo && navigator.geolocation) {
                   var fakePos = function() {

@@ -79,6 +79,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +101,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.data.AccountSlot
@@ -114,8 +116,13 @@ import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.IndigoPrimary
 import com.example.ui.theme.MusengTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.TimeZone
 
 abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var webView: WebView? = null
@@ -135,8 +142,13 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var networkConfig by mutableStateOf(NetworkProxyConfig())
     private var pendingPrompt: String? = null
     private var isVpnActive by mutableStateOf(false)
+    private var isProxyReady by mutableStateOf(false)
     private var isFailoverScanning by mutableStateOf(false)
     private var failoverAttempts = 0
+    private var subresourceErrorCount = 0
+    private var subresourceErrorWindowStartMs = 0L
+    private var documentStartScriptHandler: ScriptHandler? = null
+    private var watchdogJob: Job? = null
     private val triedNodeKeys = mutableSetOf<String>()
     private var downloadSeq = 0
     @Volatile
@@ -149,6 +161,35 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var pendingDownloadMime: String? = null
     @Volatile
     private var pendingDownloadUserAgent: String? = null
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val cfg = NetworkProxyRepository.load(newBase)
+        val localized = applyProcessLocaleAndTimeZone(newBase, cfg)
+        super.attachBaseContext(localized)
+    }
+
+    private fun applyProcessLocaleAndTimeZone(
+        base: android.content.Context,
+        cfg: NetworkProxyConfig,
+    ): android.content.Context {
+        if (cfg.isTimeZoneLockActive) {
+            TimeZone.setDefault(TimeZone.getTimeZone(cfg.activeTimeZoneId))
+        } else {
+            TimeZone.setDefault(initialDeviceTimeZone)
+        }
+        if (cfg.spoofLocale && cfg.selectedRegion != RegionProfile.DEFAULT) {
+            val targetLocale = Locale.forLanguageTag(cfg.selectedRegion.localeTag)
+            Locale.setDefault(targetLocale)
+            val conf = android.content.res.Configuration(base.resources.configuration)
+            conf.setLocale(targetLocale)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                conf.setLocales(android.os.LocaleList(targetLocale, Locale.ENGLISH))
+            }
+            return base.createConfigurationContext(conf)
+        }
+        Locale.setDefault(initialDeviceLocale)
+        return base
+    }
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -195,6 +236,8 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                 // Already set in this process
             }
         }
+        val initialCfg = NetworkProxyRepository.load(this)
+        applyProcessLocaleAndTimeZone(this, initialCfg)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -209,7 +252,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         disableTransition()
 
         refreshLinkedSnapshot()
-        networkConfig = NetworkProxyRepository.load(this)
+        networkConfig = initialCfg
         isVpnActive = NetworkProxyRepository.isDeviceVpnActive(this)
         val rawInitialUrl = intent.getStringExtra(EXTRA_SLOT_URL)
             ?.let { SlotPrefsRepository.sanitizeUrl(it) }
@@ -578,6 +621,15 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                 )
                             }
 
+                            // Strictly configure ProxyController + LocalProxyRelay BEFORE instantiating WebView
+                            // so Chromium's initial network/ServiceWorker threads never leak real IP!
+                            LaunchedEffect(Unit) {
+                                syncGeoSessionCacheIfNeeded(webView, networkConfig)
+                                applyWebViewProxy(networkConfig) {
+                                    isProxyReady = true
+                                }
+                            }
+
                             // Hardware-accelerated live, realtime Muse AI WebView filling 100% of remaining space!
                             Box(
                                 modifier = Modifier
@@ -585,259 +637,270 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                     .fillMaxWidth()
                                     .background(Color.White),
                             ) {
-                                AndroidView(
-                                    modifier = Modifier.fillMaxSize(),
-                                    factory = { ctx ->
-                                        WebView(ctx).apply {
-                                            webView = this
-                                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                                            layoutParams = ViewGroup.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                            )
-                                            setBackgroundColor(android.graphics.Color.WHITE)
-                                            setInitialScale(0)
-                                            CookieManager.getInstance().setAcceptCookie(true)
-                                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                            settings.apply {
-                                                javaScriptEnabled = true
-                                                domStorageEnabled = true
-                                                databaseEnabled = true
-                                                mediaPlaybackRequiresUserGesture = false
-                                                loadWithOverviewMode = false
-                                                useWideViewPort = true
-                                                textZoom = 100
-                                                allowFileAccess = false
-                                                allowContentAccess = true
-                                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                                cacheMode = WebSettings.LOAD_DEFAULT
-                                                setSupportZoom(true)
-                                                builtInZoomControls = true
-                                                displayZoomControls = false
-                                                setSupportMultipleWindows(false)
-                                                javaScriptCanOpenWindowsAutomatically = true
-                                                userAgentString = userAgentString
-                                                    ?.replace("; wv)", ")")
-                                                    ?.replace("; wv", "")
-                                                    ?: userAgentString
-                                            }
-                                            addJavascriptInterface(MusengBlobBridge(), "musengBlobBridge")
-                                            val tzScript = NetworkProxyRepository.buildTimeZoneLockScript(networkConfig)
-                                            if (tzScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                                                runCatching {
-                                                    WebViewCompat.addDocumentStartJavaScript(this, tzScript, setOf("*"))
+                                if (isProxyReady) {
+                                    AndroidView(
+                                        modifier = Modifier.fillMaxSize(),
+                                        factory = { ctx ->
+                                            WebView(ctx).apply {
+                                                webView = this
+                                                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                                                layoutParams = ViewGroup.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                )
+                                                setBackgroundColor(android.graphics.Color.WHITE)
+                                                setInitialScale(0)
+                                                CookieManager.getInstance().setAcceptCookie(true)
+                                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                                settings.apply {
+                                                    javaScriptEnabled = true
+                                                    domStorageEnabled = true
+                                                    databaseEnabled = true
+                                                    mediaPlaybackRequiresUserGesture = false
+                                                    loadWithOverviewMode = false
+                                                    useWideViewPort = true
+                                                    textZoom = 100
+                                                    allowFileAccess = false
+                                                    allowContentAccess = true
+                                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                                    cacheMode = WebSettings.LOAD_DEFAULT
+                                                    setSupportZoom(true)
+                                                    builtInZoomControls = true
+                                                    displayZoomControls = false
+                                                    setSupportMultipleWindows(false)
+                                                    javaScriptCanOpenWindowsAutomatically = true
+                                                    userAgentString = userAgentString
+                                                        ?.replace("; wv)", ")")
+                                                        ?.replace("; wv", "")
+                                                        ?: userAgentString
                                                 }
-                                            }
-                                            webViewClient = object : WebViewClient() {
-                                                override fun onReceivedHttpAuthRequest(
-                                                    view: WebView?,
-                                                    handler: HttpAuthHandler?,
-                                                    host: String?,
-                                                    realm: String?,
-                                                ) {
-                                                    val profile = networkConfig.activeProxyProfile
-                                                    val cleanHostArg = host?.substringBefore(':').orEmpty()
-                                                    val isOriginSite = cleanHostArg.contains("muse.ai", ignoreCase = true) ||
-                                                        cleanHostArg.contains("google.", ignoreCase = true)
-                                                    val hostMatches = profile.isProxyHost(host) ||
-                                                        profile.isProxyHost(cleanHostArg) ||
-                                                        host.isNullOrBlank() ||
-                                                        !isOriginSite
-                                                    if (networkConfig.isProxyActive && profile.hasAuth && hostMatches && handler != null) {
-                                                        handler.proceed(profile.username.trim(), profile.password)
-                                                    } else {
-                                                        handler?.cancel()
-                                                    }
-                                                }
-
-                                                override fun onPageStarted(
-                                                    view: WebView?,
-                                                    url: String?,
-                                                    favicon: android.graphics.Bitmap?,
-                                                ) {
-                                                    isPageLoading = true
-                                                    loadErrorMsg = null
-                                                    if (!url.isNullOrBlank()) currentUrl = url
-                                                    if (tzScript.isNotEmpty()) {
-                                                        view?.evaluateJavascript(tzScript, null)
-                                                    }
-                                                }
-
-                                                override fun onPageCommitVisible(view: WebView?, url: String?) {
-                                                    injectBlobCapture(view)
-                                                }
-
-                                                override fun onPageFinished(view: WebView?, url: String?) {
-                                                    isPageLoading = false
-                                                    if (!url.isNullOrBlank()) currentUrl = url
-                                                    failoverAttempts = 0
-                                                    CookieManager.getInstance().flush()
-                                                    injectBlobCapture(view)
-                                                    if (tzScript.isNotEmpty()) {
-                                                        view?.evaluateJavascript(tzScript, null)
-                                                    }
-                                                    view?.title?.takeIf { it.isNotBlank() && it != "about:blank" }?.let { pageTitle ->
-                                                        currentTitle = if (pageTitle.length > 18) {
-                                                            "$slotName • ${pageTitle.take(18)}"
+                                                addJavascriptInterface(MusengBlobBridge(), "musengBlobBridge")
+                                                applyDocumentStartScript(this, networkConfig)
+                                                webViewClient = object : WebViewClient() {
+                                                    override fun onReceivedHttpAuthRequest(
+                                                        view: WebView?,
+                                                        handler: HttpAuthHandler?,
+                                                        host: String?,
+                                                        realm: String?,
+                                                    ) {
+                                                        val profile = networkConfig.activeProxyProfile
+                                                        val cleanHostArg = host?.substringBefore(':').orEmpty()
+                                                        val isOriginSite = cleanHostArg.contains("muse.ai", ignoreCase = true) ||
+                                                            cleanHostArg.contains("google.", ignoreCase = true)
+                                                        val hostMatches = profile.isProxyHost(host) ||
+                                                            profile.isProxyHost(cleanHostArg) ||
+                                                            cleanHostArg == "127.0.0.1" ||
+                                                            host.isNullOrBlank() ||
+                                                            !isOriginSite
+                                                        if (networkConfig.isProxyActive && profile.hasAuth && hostMatches && handler != null) {
+                                                            handler.proceed(profile.username.trim(), profile.password)
                                                         } else {
-                                                            "$slotName • $pageTitle"
+                                                            handler?.cancel()
                                                         }
                                                     }
-                                                    // Ensure Muse AI stretches full width edge-to-edge without wasted side margins
-                                                    if (url != null && url.contains("muse.ai", ignoreCase = true)) {
-                                                        view?.evaluateJavascript(
-                                                            "(function(){if(!document.getElementById('museng-fullwidth')){var s=document.createElement('style');s.id='museng-fullwidth';s.textContent='html,body{width:100%!important;max-width:100vw!important;margin:0!important;padding:0!important;}main,[class*=\"max-w\"]{max-width:100%!important;}';document.head&&document.head.appendChild(s);}var t=(document.body&&document.body.innerText)||'';return JSON.stringify({notFound:t.indexOf('Halaman tidak ditemukan')>=0||t.indexOf('Page not found')>=0,hasChat:t.indexOf('Kirim pesan')>=0||t.indexOf('sedang bekerja')>=0||t.indexOf('Send a message')>=0||t.indexOf('New chat')>=0});})();",
-                                                        ) { res ->
-                                                            val raw = res.orEmpty()
-                                                            val notFound = raw.contains("\"notFound\":true")
-                                                            val hasChat = raw.contains("\"hasChat\":true")
-                                                            val hasCookie = !CookieManager.getInstance().getCookie(MUSE_HOME_URL).isNullOrBlank()
-                                                            if (notFound) {
-                                                                view.loadUrl(MUSE_HOME_URL)
-                                                            } else if (hasChat || hasCookie) {
-                                                                markSlotLinked("muse.ai")
+
+                                                    override fun onPageStarted(
+                                                        view: WebView?,
+                                                        url: String?,
+                                                        favicon: android.graphics.Bitmap?,
+                                                    ) {
+                                                        isPageLoading = true
+                                                        loadErrorMsg = null
+                                                        subresourceErrorCount = 0
+                                                        if (!url.isNullOrBlank()) currentUrl = url
+                                                        val activeScript = NetworkProxyRepository.buildTimeZoneLockScript(networkConfig)
+                                                        if (activeScript.isNotEmpty()) {
+                                                            view?.evaluateJavascript(activeScript, null)
+                                                        }
+                                                    }
+
+                                                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                                        injectBlobCapture(view)
+                                                        val activeScript = NetworkProxyRepository.buildTimeZoneLockScript(networkConfig)
+                                                        if (activeScript.isNotEmpty()) {
+                                                            view?.evaluateJavascript(activeScript, null)
+                                                        }
+                                                    }
+
+                                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                                        isPageLoading = false
+                                                        if (!url.isNullOrBlank()) currentUrl = url
+                                                        failoverAttempts = 0
+                                                        subresourceErrorCount = 0
+                                                        CookieManager.getInstance().flush()
+                                                        injectBlobCapture(view)
+                                                        val activeScript = NetworkProxyRepository.buildTimeZoneLockScript(networkConfig)
+                                                        if (activeScript.isNotEmpty()) {
+                                                            view?.evaluateJavascript(activeScript, null)
+                                                        }
+                                                        view?.title?.takeIf { it.isNotBlank() && it != "about:blank" }?.let { pageTitle ->
+                                                            currentTitle = if (pageTitle.length > 18) {
+                                                                "$slotName • ${pageTitle.take(18)}"
+                                                            } else {
+                                                                "$slotName • $pageTitle"
                                                             }
                                                         }
-                                                        val promptToFill = pendingPrompt
-                                                        if (!promptToFill.isNullOrBlank()) {
-                                                            pendingPrompt = null
-                                                            fillPromptIntoMuseWebView(view, promptToFill)
+                                                        // Ensure Muse AI stretches full width edge-to-edge without wasted side margins
+                                                        if (url != null && url.contains("muse.ai", ignoreCase = true)) {
+                                                            view?.evaluateJavascript(
+                                                                "(function(){if(!document.getElementById('museng-fullwidth')){var s=document.createElement('style');s.id='museng-fullwidth';s.textContent='html,body{width:100%!important;max-width:100vw!important;margin:0!important;padding:0!important;}main,[class*=\"max-w\"]{max-width:100%!important;}';document.head&&document.head.appendChild(s);}var t=(document.body&&document.body.innerText)||'';return JSON.stringify({notFound:t.indexOf('Halaman tidak ditemukan')>=0||t.indexOf('Page not found')>=0,hasChat:t.indexOf('Kirim pesan')>=0||t.indexOf('sedang bekerja')>=0||t.indexOf('Send a message')>=0||t.indexOf('New chat')>=0});})();",
+                                                            ) { res ->
+                                                                val raw = res.orEmpty()
+                                                                val notFound = raw.contains("\"notFound\":true")
+                                                                val hasChat = raw.contains("\"hasChat\":true")
+                                                                val hasCookie = !CookieManager.getInstance().getCookie(MUSE_HOME_URL).isNullOrBlank()
+                                                                if (notFound) {
+                                                                    view.loadUrl(MUSE_HOME_URL)
+                                                                } else if (hasChat || hasCookie) {
+                                                                    markSlotLinked("muse.ai")
+                                                                }
+                                                            }
+                                                            val promptToFill = pendingPrompt
+                                                            if (!promptToFill.isNullOrBlank()) {
+                                                                pendingPrompt = null
+                                                                fillPromptIntoMuseWebView(view, promptToFill)
+                                                            }
                                                         }
                                                     }
-                                                }
 
-                                                override fun onReceivedError(
-                                                    view: WebView?,
-                                                    request: WebResourceRequest?,
-                                                    error: WebResourceError?,
-                                                ) {
-                                                    if (request?.isForMainFrame == true) {
+                                                    override fun onReceivedError(
+                                                        view: WebView?,
+                                                        request: WebResourceRequest?,
+                                                        error: WebResourceError?,
+                                                    ) {
                                                         val errDesc = error?.description?.toString().orEmpty()
                                                         val isProxyLikeError = networkConfig.isProxyActive &&
-                                                            (errDesc.contains("PROXY", true) ||
-                                                                errDesc.contains("TIMED_OUT", true) ||
-                                                                errDesc.contains("CONNECTION_REFUSED", true) ||
-                                                                errDesc.contains("CONNECTION_RESET", true) ||
-                                                                errDesc.contains("TUNNEL", true) ||
-                                                                errDesc.contains("INTERNET_DISCONNECTED", true) ||
-                                                                errDesc.contains("EMPTY_RESPONSE", true) ||
-                                                                errDesc.contains("502", true) ||
-                                                                error?.errorCode in listOf(-2, -6, -7, -8, -11, -15, -111))
-                                                        if (isProxyLikeError &&
+                                                            isProxyNetworkError(error?.errorCode, errDesc)
+                                                        if (request?.isForMainFrame == true) {
+                                                            if (isProxyLikeError &&
+                                                                networkConfig.isAutoProxyActive &&
+                                                                networkConfig.autoFailoverEnabled &&
+                                                                failoverAttempts < 4
+                                                            ) {
+                                                                failoverAttempts++
+                                                                tryFailoverToHealthyNode(
+                                                                    view = view,
+                                                                    targetUrl = normalizeMuseUrl(currentUrl.ifBlank { startUrl }),
+                                                                    fallbackError = errDesc.ifBlank { "Proxy tidak ada koneksi internet (${error?.errorCode ?: -1})" },
+                                                                )
+                                                            } else {
+                                                                isPageLoading = false
+                                                                val activeProf = networkConfig.activeProxyProfile
+                                                                loadErrorMsg = if (isProxyLikeError && activeProf.isValid) {
+                                                                    "Tunnel proxy ${activeProf.cleanHost}:${activeProf.port} gagal ($errDesc). Server/sesi proxy mungkin habis atau offline. Ketuk 'Cari Server Baru' atau 'Matikan Proxy'."
+                                                                } else {
+                                                                    errDesc.takeIf { it.isNotBlank() }
+                                                                        ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
+                                                                }
+                                                            }
+                                                        } else if (isProxyLikeError &&
                                                             networkConfig.isAutoProxyActive &&
                                                             networkConfig.autoFailoverEnabled &&
-                                                            failoverAttempts < 3
+                                                            failoverAttempts < 4
                                                         ) {
-                                                            failoverAttempts++
-                                                            tryFailoverToHealthyNode(
-                                                                view = view,
-                                                                targetUrl = normalizeMuseUrl(currentUrl.ifBlank { startUrl }),
-                                                                fallbackError = errDesc.ifBlank { "Proxy tidak ada koneksi internet (${error?.errorCode ?: -1})" },
-                                                            )
-                                                        } else {
-                                                            isPageLoading = false
-                                                            val activeProf = networkConfig.activeProxyProfile
-                                                            loadErrorMsg = if (isProxyLikeError && activeProf.isValid) {
-                                                                "Tunnel proxy ${activeProf.cleanHost}:${activeProf.port} gagal ($errDesc). Server/sesi proxy mungkin habis atau offline. Ketuk 'Cari Server Baru' atau 'Matikan Proxy'."
-                                                            } else {
-                                                                errDesc.takeIf { it.isNotBlank() }
-                                                                    ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
+                                                            val reqUrl = request?.url?.toString().orEmpty()
+                                                            if (reqUrl.contains("muse.ai", ignoreCase = true) ||
+                                                                reqUrl.contains("accounts.google.", ignoreCase = true)
+                                                            ) {
+                                                                val now = System.currentTimeMillis()
+                                                                if (now - subresourceErrorWindowStartMs > 12_000L) {
+                                                                    subresourceErrorWindowStartMs = now
+                                                                    subresourceErrorCount = 0
+                                                                }
+                                                                subresourceErrorCount++
+                                                                if (subresourceErrorCount >= 2) {
+                                                                    subresourceErrorCount = 0
+                                                                    failoverAttempts++
+                                                                    tryFailoverToHealthyNode(
+                                                                        view = view,
+                                                                        targetUrl = normalizeMuseUrl(currentUrl.ifBlank { startUrl }),
+                                                                        fallbackError = errDesc.ifBlank { "Koneksi API Muse AI terputus (${error?.errorCode ?: -1})" },
+                                                                    )
+                                                                }
                                                             }
                                                         }
                                                     }
-                                                }
 
-                                                override fun onRenderProcessGone(
-                                                    view: WebView?,
-                                                    detail: RenderProcessGoneDetail?,
-                                                ): Boolean {
-                                                    val target = normalizeMuseUrl(currentUrl.ifBlank { startUrl })
-                                                    view?.loadUrl(target)
-                                                    return true
-                                                }
-
-                                                override fun shouldOverrideUrlLoading(
-                                                    view: WebView?,
-                                                    request: WebResourceRequest?,
-                                                ): Boolean {
-                                                    val uri = request?.url ?: return false
-                                                    val scheme = uri.scheme?.lowercase().orEmpty()
-                                                    if (scheme == "http" || scheme == "https") {
-                                                        return false
+                                                    override fun onRenderProcessGone(
+                                                        view: WebView?,
+                                                        detail: RenderProcessGoneDetail?,
+                                                    ): Boolean {
+                                                        val target = normalizeMuseUrl(currentUrl.ifBlank { startUrl })
+                                                        view?.loadUrl(target)
+                                                        return true
                                                     }
-                                                    return runCatching {
-                                                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                                        true
-                                                    }.getOrDefault(true)
-                                                }
-                                            }
-                                            webChromeClient = object : WebChromeClient() {
-                                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                                    loadProgress = newProgress
-                                                    if (newProgress >= 90) isPageLoading = false
-                                                }
 
-                                                override fun onShowFileChooser(
-                                                    webView: WebView?,
-                                                    filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
-                                                    fileChooserParams: FileChooserParams?,
-                                                ): Boolean {
-                                                    fileCallback = filePathCallback
-                                                    return try {
-                                                        val chooser = fileChooserParams?.createIntent() ?: return false
-                                                        fileChooserLauncher.launch(chooser)
-                                                        true
-                                                    } catch (_: Exception) {
-                                                        fileCallback = null
-                                                        false
+                                                    override fun shouldOverrideUrlLoading(
+                                                        view: WebView?,
+                                                        request: WebResourceRequest?,
+                                                    ): Boolean {
+                                                        val uri = request?.url ?: return false
+                                                        val scheme = uri.scheme?.lowercase().orEmpty()
+                                                        if (scheme == "http" || scheme == "https") {
+                                                            return false
+                                                        }
+                                                        return runCatching {
+                                                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                                            true
+                                                        }.getOrDefault(true)
                                                     }
                                                 }
+                                                webChromeClient = object : WebChromeClient() {
+                                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                                        loadProgress = newProgress
+                                                        if (newProgress >= 90) isPageLoading = false
+                                                    }
 
-                                                override fun onPermissionRequest(request: PermissionRequest) {
-                                                    val hasCam = ContextCompat.checkSelfPermission(
-                                                        this@BaseSlotActivity,
-                                                        Manifest.permission.CAMERA,
-                                                    ) == PackageManager.PERMISSION_GRANTED
-                                                    val hasMic = ContextCompat.checkSelfPermission(
-                                                        this@BaseSlotActivity,
-                                                        Manifest.permission.RECORD_AUDIO,
-                                                    ) == PackageManager.PERMISSION_GRANTED
-                                                    if (hasCam || hasMic) {
-                                                        request.grant(request.resources)
-                                                    } else {
-                                                        pendingPermRequest = request
-                                                        mediaPermLauncher.launch(
-                                                            arrayOf(
-                                                                Manifest.permission.CAMERA,
-                                                                Manifest.permission.RECORD_AUDIO,
-                                                            ),
-                                                        )
+                                                    override fun onShowFileChooser(
+                                                        webView: WebView?,
+                                                        filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+                                                        fileChooserParams: FileChooserParams?,
+                                                    ): Boolean {
+                                                        fileCallback = filePathCallback
+                                                        return try {
+                                                            val chooser = fileChooserParams?.createIntent() ?: return false
+                                                            fileChooserLauncher.launch(chooser)
+                                                            true
+                                                        } catch (_: Exception) {
+                                                            fileCallback = null
+                                                            false
+                                                        }
+                                                    }
+
+                                                    override fun onPermissionRequest(request: PermissionRequest) {
+                                                        val hasCam = ContextCompat.checkSelfPermission(
+                                                            this@BaseSlotActivity,
+                                                            Manifest.permission.CAMERA,
+                                                        ) == PackageManager.PERMISSION_GRANTED
+                                                        val hasMic = ContextCompat.checkSelfPermission(
+                                                            this@BaseSlotActivity,
+                                                            Manifest.permission.RECORD_AUDIO,
+                                                        ) == PackageManager.PERMISSION_GRANTED
+                                                        if (hasCam || hasMic) {
+                                                            request.grant(request.resources)
+                                                        } else {
+                                                            pendingPermRequest = request
+                                                            mediaPermLauncher.launch(
+                                                                arrayOf(
+                                                                    Manifest.permission.CAMERA,
+                                                                    Manifest.permission.RECORD_AUDIO,
+                                                                ),
+                                                            )
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-                                                startProxyAwareDownload(url, userAgent, contentDisposition, mimeType)
-                                            }
-                                            val startLoading: () -> Unit = {
+                                                setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                                                    startProxyAwareDownload(url, userAgent, contentDisposition, mimeType)
+                                                }
                                                 if (savedInstanceState != null) {
                                                     restoreState(savedInstanceState)
                                                 } else {
-                                                    val headers = if (networkConfig.spoofLocale && networkConfig.selectedRegion != com.example.data.RegionProfile.DEFAULT) {
-                                                        mapOf("Accept-Language" to networkConfig.selectedRegion.acceptLanguage)
-                                                    } else {
-                                                        emptyMap()
-                                                    }
-                                                    if (headers.isNotEmpty()) {
-                                                        loadUrl(startUrl, headers)
-                                                    } else {
-                                                        loadUrl(startUrl)
-                                                    }
+                                                    loadUrlWithLocaleHeaders(this, startUrl, networkConfig)
                                                 }
                                             }
-                                            applyWebViewProxy(networkConfig, onReady = startLoading)
-                                        }
-                                    },
-                                )
+                                        },
+                                    )
+                                }
 
                                 if ((isPageLoading && loadProgress < 80 && loadErrorMsg == null) || isFailoverScanning) {
                                     Surface(
@@ -919,41 +982,60 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     Text("Muat Ulang")
                                                 }
                                             }
-                                            if (networkConfig.isProxyActive) {
+                                            if (networkConfig.isProxyActive || networkConfig.isTimeZoneLockActive) {
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            failoverAttempts = 0
-                                                            tryFailoverToHealthyNode(
-                                                                view = webView,
-                                                                targetUrl = currentUrl.ifBlank { startUrl },
-                                                                fallbackError = errMsg,
-                                                            )
-                                                        },
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier.testTag("slot_switch_proxy_node_button"),
-                                                    ) {
-                                                        Text("Cari Server Baru", fontSize = 11.5.sp)
+                                                    if (networkConfig.isProxyActive) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                failoverAttempts = 0
+                                                                tryFailoverToHealthyNode(
+                                                                    view = webView,
+                                                                    targetUrl = currentUrl.ifBlank { startUrl },
+                                                                    fallbackError = errMsg,
+                                                                )
+                                                            },
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            modifier = Modifier.testTag("slot_switch_proxy_node_button"),
+                                                        ) {
+                                                            Text("Cari Server Baru", fontSize = 11.5.sp)
+                                                        }
                                                     }
                                                     OutlinedButton(
                                                         onClick = {
-                                                            val directCfg = networkConfig.copy(
-                                                                proxyEnabled = false,
-                                                                isAutoProxyActive = false,
-                                                            )
-                                                            NetworkProxyRepository.save(this@BaseSlotActivity, directCfg)
-                                                            networkConfig = NetworkProxyRepository.load(this@BaseSlotActivity)
+                                                            wipeGeoTrackingArtifacts(webView, fullCookieWipe = true)
                                                             loadErrorMsg = null
                                                             isPageLoading = true
-                                                            applyWebViewProxy(networkConfig) {
-                                                                webView?.loadUrl(currentUrl.ifBlank { MUSE_HOME_URL })
-                                                            }
+                                                            loadUrlWithLocaleHeaders(webView, MUSE_HOME_URL, networkConfig)
                                                         },
                                                         shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier.testTag("slot_disable_proxy_button"),
+                                                        modifier = Modifier.testTag("slot_reset_geo_cache_button"),
                                                     ) {
-                                                        Text("Matikan Proxy", fontSize = 11.5.sp, color = Color(0xFFDC2626))
+                                                        Text("Reset Cache Geo", fontSize = 11.5.sp)
+                                                    }
+                                                    if (networkConfig.isProxyActive) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                val directCfg = networkConfig.copy(
+                                                                    proxyEnabled = false,
+                                                                    isAutoProxyActive = false,
+                                                                )
+                                                                NetworkProxyRepository.save(this@BaseSlotActivity, directCfg)
+                                                                val refreshed = NetworkProxyRepository.load(this@BaseSlotActivity)
+                                                                networkConfig = refreshed
+                                                                applyProcessLocaleAndTimeZone(this@BaseSlotActivity, refreshed)
+                                                                webView?.let { applyDocumentStartScript(it, refreshed) }
+                                                                loadErrorMsg = null
+                                                                isPageLoading = true
+                                                                applyWebViewProxy(refreshed) {
+                                                                    loadUrlWithLocaleHeaders(webView, currentUrl.ifBlank { MUSE_HOME_URL }, refreshed)
+                                                                }
+                                                            },
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            modifier = Modifier.testTag("slot_disable_proxy_button"),
+                                                        ) {
+                                                            Text("Matikan Proxy", fontSize = 11.5.sp, color = Color(0xFFDC2626))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1022,6 +1104,8 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        watchdogJob?.cancel()
+        watchdogJob = null
         CookieManager.getInstance().flush()
         webView?.onPause()
     }
@@ -1033,10 +1117,15 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         isVpnActive = NetworkProxyRepository.isDeviceVpnActive(this)
         if (freshCfg.updatedAtMs != networkConfig.updatedAtMs) {
             networkConfig = freshCfg
+            applyProcessLocaleAndTimeZone(this, freshCfg)
+            syncGeoSessionCacheIfNeeded(webView, freshCfg)
+            webView?.let { applyDocumentStartScript(it, freshCfg) }
             applyWebViewProxy(freshCfg) {
-                webView?.reload()
+                val target = normalizeMuseUrl(currentUrl.ifBlank { MUSE_HOME_URL })
+                loadUrlWithLocaleHeaders(webView, target, freshCfg)
             }
         }
+        startConnectionWatchdog()
         webView?.onResume()
     }
 
@@ -1126,7 +1215,14 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             var conn: java.net.HttpURLConnection? = null
             try {
                 val url = java.net.URL(urlStr)
-                conn = if (cfg.isProxyActive && profile.isValid && profile.protocol == ProxyProtocol.HTTP) {
+                val activeRelayPort = localProxyRelay?.localPort
+                conn = if (cfg.isProxyActive && activeRelayPort != null) {
+                    val proxy = java.net.Proxy(
+                        java.net.Proxy.Type.HTTP,
+                        java.net.InetSocketAddress("127.0.0.1", activeRelayPort),
+                    )
+                    url.openConnection(proxy) as java.net.HttpURLConnection
+                } else if (cfg.isProxyActive && profile.isValid && profile.protocol == ProxyProtocol.HTTP) {
                     val proxy = java.net.Proxy(
                         java.net.Proxy.Type.HTTP,
                         java.net.InetSocketAddress(profile.cleanHost, profile.port ?: 8080),
@@ -1323,17 +1419,163 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                     profiles = updatedProfiles,
                 )
                 NetworkProxyRepository.save(this@BaseSlotActivity, nextCfg)
-                networkConfig = NetworkProxyRepository.load(this@BaseSlotActivity)
+                val reloaded = NetworkProxyRepository.load(this@BaseSlotActivity)
+                networkConfig = reloaded
+                applyProcessLocaleAndTimeZone(this@BaseSlotActivity, reloaded)
+                syncGeoSessionCacheIfNeeded(view, reloaded)
+                view?.let { applyDocumentStartScript(it, reloaded) }
                 loadErrorMsg = null
                 isPageLoading = true
-                applyWebViewProxy(networkConfig) {
-                    view?.loadUrl(targetUrl)
+                applyWebViewProxy(reloaded) {
+                    loadUrlWithLocaleHeaders(view, targetUrl, reloaded)
                 }
             } else {
                 isPageLoading = false
                 loadErrorMsg = fallbackError
             }
         }
+    }
+
+    private fun startConnectionWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(24_000L)
+                val cfg = networkConfig
+                val relay = localProxyRelay
+                if (!cfg.isProxyActive || !cfg.isAutoProxyActive || !cfg.autoFailoverEnabled || isFailoverScanning) {
+                    continue
+                }
+                val port = relay?.localPort ?: continue
+                val alive = withContext(Dispatchers.IO) {
+                    runCatching {
+                        java.net.Socket().use { s ->
+                            s.tcpNoDelay = true
+                            s.connect(java.net.InetSocketAddress("127.0.0.1", port), 1500)
+                            s.soTimeout = 4500
+                            val out = s.getOutputStream()
+                            out.write(
+                                "CONNECT www.google.com:443 HTTP/1.1\r\nHost: www.google.com:443\r\n\r\n"
+                                    .toByteArray(java.nio.charset.StandardCharsets.US_ASCII),
+                            )
+                            out.flush()
+                            val line = s.getInputStream().bufferedReader().readLine().orEmpty()
+                            line.contains("200")
+                        }
+                    }.getOrDefault(false)
+                }
+                if (!alive && failoverAttempts < 4) {
+                    failoverAttempts++
+                    tryFailoverToHealthyNode(
+                        view = webView,
+                        targetUrl = normalizeMuseUrl(currentUrl.ifBlank { MUSE_HOME_URL }),
+                        fallbackError = "Koneksi server proxy terputus. Mencari node baru...",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyDocumentStartScript(wv: WebView, cfg: NetworkProxyConfig) {
+        runCatching { documentStartScriptHandler?.remove() }
+        documentStartScriptHandler = null
+        val tzScript = NetworkProxyRepository.buildTimeZoneLockScript(cfg)
+        if (tzScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            documentStartScriptHandler = runCatching {
+                WebViewCompat.addDocumentStartJavaScript(wv, tzScript, setOf("*"))
+            }.getOrNull()
+        }
+    }
+
+    private fun loadUrlWithLocaleHeaders(
+        wv: WebView?,
+        url: String,
+        cfg: NetworkProxyConfig,
+    ) {
+        if (wv == null) return
+        val headers = if (cfg.spoofLocale && cfg.selectedRegion != RegionProfile.DEFAULT) {
+            mapOf("Accept-Language" to cfg.selectedRegion.acceptLanguage)
+        } else {
+            emptyMap()
+        }
+        if (headers.isNotEmpty()) {
+            wv.loadUrl(url, headers)
+        } else {
+            wv.loadUrl(url)
+        }
+    }
+
+    private fun syncGeoSessionCacheIfNeeded(wv: WebView?, cfg: NetworkProxyConfig) {
+        val prefs = getSharedPreferences("museng_slot_geo_$slot", MODE_PRIVATE)
+        val geoBand = if (cfg.selectedRegion == RegionProfile.DEFAULT && !cfg.isProxyActive) {
+            "ID"
+        } else {
+            "GEO_${cfg.selectedRegion.key}"
+        }
+        val prevBand = prefs.getString("last_geo_band", "").orEmpty()
+        val prevEpoch = prefs.getLong("last_clear_epoch", 0L)
+        val bandChanged = prevBand.isNotEmpty() && prevBand != geoBand
+        val manualReset = cfg.geoCacheClearEpoch > prevEpoch
+        if (bandChanged || manualReset) {
+            wipeGeoTrackingArtifacts(wv, fullCookieWipe = manualReset)
+        }
+        if (prevBand != geoBand || cfg.geoCacheClearEpoch != prevEpoch) {
+            prefs.edit()
+                .putString("last_geo_band", geoBand)
+                .putLong("last_clear_epoch", cfg.geoCacheClearEpoch)
+                .apply()
+        }
+    }
+
+    private fun wipeGeoTrackingArtifacts(wv: WebView?, fullCookieWipe: Boolean) {
+        runCatching { wv?.clearCache(true) }
+        runCatching {
+            val cm = CookieManager.getInstance()
+            if (fullCookieWipe) {
+                listOf("https://muse.ai", "https://www.muse.ai", "https://cloudflare.com").forEach { origin ->
+                    val raw = cm.getCookie(origin).orEmpty()
+                    raw.split(';').forEach { kv ->
+                        val name = kv.substringBefore('=').trim()
+                        if (name.isNotEmpty()) {
+                            cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                        }
+                    }
+                }
+            } else {
+                val cfCookieNames = setOf("cf_clearance", "__cf_bm", "_cfuvid", "cf_chl_rc_m", "__cflb")
+                listOf("https://muse.ai", "https://www.muse.ai").forEach { origin ->
+                    val raw = cm.getCookie(origin).orEmpty()
+                    raw.split(';').forEach { kv ->
+                        val name = kv.substringBefore('=').trim()
+                        if (name in cfCookieNames) {
+                            cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                        }
+                    }
+                }
+            }
+            cm.flush()
+        }
+        runCatching {
+            wv?.evaluateJavascript(
+                "(function(){try{if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}})();",
+                null,
+            )
+        }
+    }
+
+    private fun isProxyNetworkError(errorCode: Int?, errDesc: String): Boolean {
+        if (errorCode in listOf(-2, -6, -7, -8, -11, -15, -111)) return true
+        return errDesc.contains("PROXY", true) ||
+            errDesc.contains("TIMED_OUT", true) ||
+            errDesc.contains("CONNECTION_REFUSED", true) ||
+            errDesc.contains("CONNECTION_RESET", true) ||
+            errDesc.contains("CONNECTION_CLOSED", true) ||
+            errDesc.contains("CONNECTION_ABORTED", true) ||
+            errDesc.contains("TUNNEL", true) ||
+            errDesc.contains("INTERNET_DISCONNECTED", true) ||
+            errDesc.contains("EMPTY_RESPONSE", true) ||
+            errDesc.contains("SSL_PROTOCOL", true) ||
+            errDesc.contains("502", true)
     }
 
     private fun applyWebViewProxy(config: NetworkProxyConfig, onReady: () -> Unit) {
@@ -1364,28 +1606,46 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             return
         }
 
-        // Only SOCKS5 needs the local loopback relay; HTTP/HTTPS (with or without auth)
-        // is handled natively by Chromium ProxyController + WebViewClient.onReceivedHttpAuthRequest.
-        val needsLocalRelay = profile.protocol == ProxyProtocol.SOCKS5
-        if (needsLocalRelay) {
-            lifecycleScope.launch {
-                val relay = withContext(Dispatchers.IO) {
-                    runCatching { LocalProxyRelay(profile) }.getOrNull()
+        // Route ALL proxies (both SOCKS5 and HTTP, auth & non-auth) through our multi-node LocalProxyRelay:
+        // - Injects Proxy-Authorization preemptively (no 407 WebSocket/subresource drops)
+        // - Transparently fails over to backup verified nodes in <100ms when Auto-Scan is active
+        lifecycleScope.launch {
+            val pool = withContext(Dispatchers.IO) {
+                buildList {
+                    if (profile.isValid) add(profile)
+                    if (config.isAutoProxyActive && config.autoFailoverEnabled) {
+                        val cc = if (config.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US"
+                        NetworkProxyRepository.loadVerifiedNodes(this@BaseSlotActivity)
+                            .filter { it.countryCode.equals(cc, ignoreCase = true) }
+                            .take(8)
+                            .forEach { node -> add(node.toServerProfile(config.selectedRegion.key)) }
+                    }
                 }
-                if (relay == null) {
-                    onReady()
-                    return@launch
-                }
-                localProxyRelay = relay
-                applyProxyRuleToController(relay.localProxyRule, config.bypassLocal, executor, onReady)
             }
-        } else {
-            val directRule = profile.proxyRuleString()
-            if (directRule.isNullOrBlank()) {
+            val relay = withContext(Dispatchers.IO) {
+                runCatching {
+                    LocalProxyRelay(pool) { rotated ->
+                        runOnUiThread {
+                            val currentRegion = networkConfig.selectedRegion
+                            val updatedProfiles = networkConfig.profiles.toMutableMap().apply {
+                                put(currentRegion.key, rotated)
+                            }
+                            val nextCfg = networkConfig.copy(
+                                lastAutoNodeLabel = "${rotated.cleanHost}:${rotated.port}",
+                                profiles = updatedProfiles,
+                            )
+                            networkConfig = nextCfg
+                            NetworkProxyRepository.save(this@BaseSlotActivity, nextCfg)
+                        }
+                    }
+                }.getOrNull()
+            }
+            if (relay == null) {
                 onReady()
-                return
+                return@launch
             }
-            applyProxyRuleToController(directRule, config.bypassLocal, executor, onReady)
+            localProxyRelay = relay
+            applyProxyRuleToController(relay.localProxyRule, config.bypassLocal, executor, onReady)
         }
     }
 
@@ -1411,7 +1671,11 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        watchdogJob?.cancel()
+        watchdogJob = null
         activeDownloadId = 0
+        runCatching { documentStartScriptHandler?.remove() }
+        documentStartScriptHandler = null
         localProxyRelay?.stop()
         localProxyRelay = null
         webView?.let {
@@ -1456,6 +1720,9 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     }
 
     companion object {
+        private val initialDeviceTimeZone: TimeZone = TimeZone.getDefault()
+        private val initialDeviceLocale: Locale = Locale.getDefault()
+
         const val EXTRA_SLOT_URL = "slot_url"
         const val EXTRA_SLOT_NAME = "slot_name"
         const val EXTRA_SLOT_ID = "slot_id"

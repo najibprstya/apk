@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.IpCheckResult
 import com.example.data.NetworkProxyConfig
+import com.example.data.NetworkProxyRepository
 import com.example.data.ProxyProtocol
 import com.example.data.ProxyServerProfile
 import com.example.data.PublicProxyCandidate
@@ -118,6 +119,7 @@ fun NetworkProxyScreen(
     onAutoConnect: (String) -> Unit,
     onSelectVerifiedNode: (PublicProxyCandidate) -> Unit,
     onDisconnectProxy: () -> Unit,
+    onClearGeoCache: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToLobby)
@@ -150,7 +152,11 @@ fun NetworkProxyScreen(
         if (key == RegionProfile.DEFAULT.key) return
         val current = draft.profiles[key] ?: ProxyServerProfile(key)
         val updatedMap = draft.profiles.toMutableMap().apply { put(key, transform(current)) }
-        draft = draft.copy(profiles = updatedMap)
+        draft = draft.copy(
+            profiles = updatedMap,
+            isAutoProxyActive = false,
+            lastAutoNodeLabel = "",
+        )
     }
 
     Box(
@@ -381,6 +387,7 @@ fun NetworkProxyScreen(
                                 draft = draft,
                                 liveClockText = draft.formattedLiveClock(nowMs),
                                 onChange = { draft = it },
+                                onClearGeoCache = onClearGeoCache,
                             )
                             ProxyConfigCard(
                                 cardBg = cardBg,
@@ -482,6 +489,7 @@ fun NetworkProxyScreen(
                             draft = draft,
                             liveClockText = draft.formattedLiveClock(nowMs),
                             onChange = { draft = it },
+                            onClearGeoCache = onClearGeoCache,
                         )
                         ProxyConfigCard(
                             cardBg = cardBg,
@@ -942,6 +950,7 @@ private fun TimeZoneLockCard(
     draft: NetworkProxyConfig,
     liveClockText: String,
     onChange: (NetworkProxyConfig) -> Unit,
+    onClearGeoCache: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -969,7 +978,7 @@ private fun TimeZoneLockCard(
                     )
                     Column {
                         Text(
-                            text = "Lock Time Zone & Lokasi Web",
+                            text = "Lock Time Zone, WebRTC & Lokasi",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = textPrimary,
                         )
@@ -1011,7 +1020,7 @@ private fun TimeZoneLockCard(
                         color = textPrimary,
                     )
                     Text(
-                        text = "navigator.language → ${draft.selectedRegion.localeTag}",
+                        text = "Accept-Language & Intl → ${draft.selectedRegion.localeTag}",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = textMuted,
                     )
@@ -1063,9 +1072,31 @@ private fun TimeZoneLockCard(
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
-                    text = "Lock TZ, locale & geolocation langsung bekerja di 10 slot Muse AI. Untuk mengganti alamat IP asli, aktifkan Proxy di bawah atau VPN HP.",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    text = "Pelindung Anti-Bocor Indonesia aktif: Date/Intl/Locale proses, Accept-Language, & blokir WebRTC UDP STUN di 10 slot. Jika pakai VPN HP (WARP/Proton/dll), cukup nyalakan Lock TZ & Locale sesuai negara VPN lalu tap Simpan.",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.7.sp),
                     color = textMuted,
+                )
+            }
+
+            OutlinedButton(
+                onClick = onClearGeoCache,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("clear_geo_cache_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = IndigoPrimary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Reset Cookie & Cache Geo Muse (10 Akun)",
+                    fontSize = 11.5.sp,
+                    color = textPrimary,
                 )
             }
         }
@@ -1419,7 +1450,7 @@ private fun AutoProxyCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "Tips Stabil SG/US: Pilih Singapura (SG) untuk ping terendah (~30–120 ms); server Amerika (US) wajar di ~200–350 ms karena jarak antar benua. Node Auto Scan berasal dari daftar publik gratis (dipakai ramai-ramai sehingga bisa melambat); agar anti-putus & stabil 24 jam, isi proxy pribadi HTTP/SOCKS5 SG di bawah.",
+                    text = "Auto Scan memprioritaskan SOCKS5 anti-bocor (tidak mengirim header IP asli) & menyaring proxy transparan. Jika node publik gratis sering putus saat jam sibuk, gunakan VPN HP + Lock TZ di atas atau tempel proxy pribadi SOCKS5/HTTP di bawah.",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.3.sp),
                     color = textMuted,
                 )
@@ -1542,9 +1573,29 @@ private fun ProxyConfigCard(
                 ) {
                     OutlinedTextField(
                         value = profile.host,
-                        onValueChange = { v -> onUpdateProfile { it.copy(host = v) } },
-                        label = { Text("Host / IP Proxy") },
-                        placeholder = { Text("contoh: sg.proxy.kamu.com") },
+                        onValueChange = { v ->
+                            val isPasteOrFullUri = v.contains("://") ||
+                                v.contains('@') ||
+                                v.count { it == ':' } >= 3 ||
+                                (v.contains(':') && (v.length - profile.host.length) > 2)
+                            val parsed = if (isPasteOrFullUri) {
+                                NetworkProxyRepository.parseProxyInputString(v, region.key)
+                            } else {
+                                null
+                            }
+                            if (parsed != null) {
+                                onUpdateProfile {
+                                    parsed.copy(
+                                        username = parsed.username.ifBlank { it.username },
+                                        password = parsed.password.ifBlank { it.password },
+                                    )
+                                }
+                            } else {
+                                onUpdateProfile { it.copy(host = v) }
+                            }
+                        },
+                        label = { Text("Host / Tempel URL Proxy") },
+                        placeholder = { Text("ip:port atau socks5://user:pass@ip:port") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1.7f)

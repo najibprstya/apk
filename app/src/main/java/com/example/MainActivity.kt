@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
                         onAutoConnect = { cc -> viewModel.autoConnectCountry(cc) },
                         onSelectVerifiedNode = { node -> viewModel.applyVerifiedNode(node) },
                         onDisconnectProxy = { viewModel.disconnectProxy() },
+                        onClearGeoCache = { viewModel.clearGeoCaches() },
                     )
                 } else {
                     OfficeHudScreen(

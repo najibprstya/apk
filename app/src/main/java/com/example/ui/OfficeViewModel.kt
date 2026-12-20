@@ -1501,6 +1501,27 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun clearGeoCaches() {
+        val app = getApplication<Application>()
+        val current = _uiState.value.networkConfig
+        val next = current.copy(geoCacheClearEpoch = current.geoCacheClearEpoch + 1L)
+        NetworkProxyRepository.save(app, next)
+        val reloaded = NetworkProxyRepository.load(app)
+        val msg = "Cache & cookie lokasi Muse AI direset untuk semua 10 akun."
+        _uiState.update {
+            it.copy(
+                networkConfig = reloaded,
+                networkToast = msg,
+                wakingToast = msg,
+            )
+        }
+        scheduleToastClear()
+        viewModelScope.launch {
+            delay(2_800L)
+            _uiState.update { it.copy(networkToast = null) }
+        }
+    }
+
     // --- Lofi Music Player Controls ---
 
     fun setShowLofiDialog(show: Boolean) {
