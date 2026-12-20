@@ -23,14 +23,14 @@ enum class OfficeZone(
     val focusZoom: Float,
 ) {
     SEMUA("ALL", "Semua", "KANTOR MUSENG", 0, ZoneAllColor, 0xFF6366F1, 0f, 0f, 1.0f),
-    COMMAND("COMMAND", "Command Center", "COMMAND CENTER", 2, ZoneCommandColor, 0xFF2563EB, 2.2f, 2.5f, 1.48f),
-    KERJA("KERJA", "Ruang Kerja", "RUANG KERJA", 2, ZoneWorkColor, 0xFF14B8A6, 2.2f, 6.8f, 1.48f),
-    SERVER("SERVER", "Server & Lab", "SERVER LAB", 2, ZoneServerColor, 0xFF475569, 6.6f, 2.4f, 1.52f),
-    LOBBY("LOBBY", "Lobby Utama", "LOBBY MUSENG", 1, ZoneLobbyColor, 0xFFEC4899, 2.6f, 7.6f, 1.42f),
-    KAFE("KAFE", "Kafe & Lounge", "KAFE LOUNGE", 1, ZoneCafeColor, 0xFFD97706, 2.6f, 3.0f, 1.42f),
-    KOLAM("KOLAM", "Kolam & Taman", "KOLAM & TAMAN", 1, ZonePoolColor, 0xFF06B6D4, 7.8f, 6.2f, 1.42f),
-    MUSIK("MUSIK", "Studio Musik", "STUDIO MUSIK", 3, ZoneMusicColor, 0xFFEA580C, 2.0f, 2.4f, 1.55f),
-    GAME("GAME", "Game & Bioskop", "GAME & CINEMA", 3, ZoneGameColor, 0xFF8B5CF6, 2.0f, 6.6f, 1.55f);
+    COMMAND("COMMAND", "Command Center", "COMMAND CENTER", 2, ZoneCommandColor, 0xFF2563EB, 5.7f, 8.6f, 1.48f),
+    KERJA("KERJA", "Ruang Kerja", "RUANG KERJA", 2, ZoneWorkColor, 0xFF14B8A6, 5.7f, 3.3f, 1.48f),
+    SERVER("SERVER", "Server & Lab", "SERVER LAB", 2, ZoneServerColor, 0xFF475569, 5.7f, 1.0f, 1.56f),
+    LOBBY("LOBBY", "Lobby Utama", "LOBBY MUSENG", 1, ZoneLobbyColor, 0xFFEC4899, 9.5f, 5.3f, 1.44f),
+    KAFE("KAFE", "Kafe & Lounge", "KAFE LOUNGE", 1, ZoneCafeColor, 0xFFD97706, 9.5f, 8.6f, 1.44f),
+    KOLAM("KOLAM", "Kolam & Taman", "KOLAM & TAMAN", 1, ZonePoolColor, 0xFF06B6D4, 9.5f, 1.8f, 1.46f),
+    MUSIK("MUSIK", "Studio Musik", "STUDIO MUSIK", 3, ZoneMusicColor, 0xFFEA580C, 1.9f, 8.2f, 1.52f),
+    GAME("GAME", "Game & Bioskop", "GAME & CINEMA", 3, ZoneGameColor, 0xFF8B5CF6, 1.9f, 1.2f, 1.56f);
 
     companion object {
         val roomZones: List<OfficeZone> = entries.filter { it != SEMUA }
@@ -53,6 +53,14 @@ enum class ResolvedPhase(val label: String, val isDark: Boolean) {
     MALAM("Malam", true),
 }
 
+enum class WeatherMode(val label: String, val isOvercast: Boolean) {
+    CERAH("Cerah", false),
+    BERAWAN("Berawan", false),
+    HUJAN("Hujan", true),
+    BADAI("Badai", true),
+    BERKABUT("Berkabut", true),
+}
+
 data class AccountSlot(
     val id: Int,
     val name: String,
@@ -69,6 +77,21 @@ data class NewsHeadline(
     val title: String,
     val source: String,
     val link: String = "",
+)
+
+enum class BubbleKind {
+    GOSSIP,
+    REPLY,
+    OFFICE,
+}
+
+data class CharacterBubble(
+    val slotId: Int,
+    val text: String,
+    val tag: String,
+    val kind: BubbleKind,
+    val shownAtMs: Long,
+    val durationMs: Long = 6500L,
 )
 
 data class UrlPreset(

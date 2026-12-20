@@ -65,20 +65,19 @@ fun Office3DCanvas(
     var targetZoom by remember { mutableFloatStateOf(1f) }
     var animatingCamera by remember { mutableStateOf(false) }
 
-    // Smooth floor opacity transitions for cutaway inspection
+    // Smooth floor opacity transitions for stepped cutaway inspection
+    val floor1Alpha by animateFloatAsState(
+        targetValue = if (state.selectedFloor == 0 || state.selectedFloor == 1) 1f else 0.24f,
+        animationSpec = spring(stiffness = 260f),
+        label = "f1Alpha",
+    )
     val floor2Alpha by animateFloatAsState(
-        targetValue = when (state.selectedFloor) {
-            1 -> 0.10f
-            else -> 1f
-        },
+        targetValue = if (state.selectedFloor == 0 || state.selectedFloor == 2) 1f else 0.22f,
         animationSpec = spring(stiffness = 260f),
         label = "f2Alpha",
     )
     val floor3Alpha by animateFloatAsState(
-        targetValue = when (state.selectedFloor) {
-            1, 2 -> 0.08f
-            else -> 1f
-        },
+        targetValue = if (state.selectedFloor == 0 || state.selectedFloor == 3) 1f else 0.22f,
         animationSpec = spring(stiffness = 260f),
         label = "f3Alpha",
     )
@@ -87,7 +86,7 @@ fun Office3DCanvas(
     LaunchedEffect(state.cameraCommand?.seq, viewport) {
         val cmd = state.cameraCommand ?: return@LaunchedEffect
         if (viewport.width == 0 || viewport.height == 0) return@LaunchedEffect
-        val baseUnit = min(viewport.width / 19.5f, viewport.height / 14.2f)
+        val baseUnit = min(viewport.width / 24.5f, viewport.height / 19.2f)
         when {
             cmd.zoomDelta != 0f -> {
                 targetZoom = (userZoom + cmd.zoomDelta).coerceIn(0.72f, 2.25f)
@@ -111,13 +110,13 @@ fun Office3DCanvas(
                     (cmd.centerX + cmd.centerY) * 0.46f * baseUnit * z,
                 )
                 val buildingCenter = Offset(
-                    (4.8f - 4.8f) * 0.866f * baseUnit * z,
-                    (4.8f + 4.8f) * 0.46f * baseUnit * z,
+                    (5.7f - 5.3f) * 0.866f * baseUnit * z,
+                    (5.7f + 5.3f) * 0.46f * baseUnit * z,
                 )
                 targetZoom = z
                 targetPan = Offset(
                     x = (buildingCenter.x - centerRef.x) * 0.72f,
-                    y = (buildingCenter.y - centerRef.y) * 0.52f,
+                    y = (buildingCenter.y - centerRef.y) * 0.56f,
                 )
                 animatingCamera = true
             }
@@ -129,26 +128,14 @@ fun Office3DCanvas(
         mutableMapOf<Int, WalkerState>()
     }
 
-    // Deterministic slot index inside each zone so multiple accounts use side-by-side beds!
-    val zoneIndexMap = remember(state.slots) {
-        buildMap<Int, Int> {
-            state.slots.groupBy { it.zone }.forEach { (_, list) ->
-                list.sortedBy { it.id }.forEachIndexed { idx, slot ->
-                    put(slot.id, idx)
-                }
-            }
-        }
-    }
-
-    // Seed & keep walkers synced with slot zone assignments (and immediately tuck initial night sleepers onto beds!)
+    // Seed & keep walkers synced with slot zone assignments (night sleepers tuck onto Ruang Istirahat beds!)
     val latestSlots = state.slots
     remember(latestSlots) {
         latestSlots.forEach { slot ->
             val b = OfficeFloorPlan.boundsFor(slot.zone)
             val existing = walkers[slot.id]
             val sleepsNow = state.isSlotSleeping(slot.id)
-            val idxInZone = zoneIndexMap[slot.id] ?: 0
-            val spot = OfficeFloorPlan.sleepSpotFor(slot.zone, idxInZone)
+            val spot = OfficeFloorPlan.restRoomBedFor(slot.id)
             if (existing == null || existing.lastZone != slot.zone) {
                 val seedX = if (sleepsNow) spot.x else b.xMin + ((slot.id * 37) % 100) / 100f * (b.xMax - b.xMin)
                 val seedY = if (sleepsNow) spot.y else b.yMin + ((slot.id * 53) % 100) / 100f * (b.yMax - b.yMin)
@@ -197,18 +184,13 @@ fun Office3DCanvas(
                     }
                 }
 
-                // Update character walkers gently within their rooms; sleepers glide onto dedicated beds/sofas/loungers!
-                val dynamicZoneIdx = buildMap<Int, Int> {
-                    latestState.slots.groupBy { it.zone }.forEach { (_, list) ->
-                        list.sortedBy { it.id }.forEachIndexed { idx, slot -> put(slot.id, idx) }
-                    }
-                }
+                // Update character walkers gently within their rooms; sleepers glide onto Ruang Istirahat beds (L3)!
                 latestState.slots.forEach { slot ->
                     val w = walkers[slot.id] ?: return@forEach
                     val b = OfficeFloorPlan.boundsFor(slot.zone)
                     val sleeping = latestState.isSlotSleeping(slot.id)
                     if (sleeping) {
-                        val spot = OfficeFloorPlan.sleepSpotFor(slot.zone, dynamicZoneIdx[slot.id] ?: 0)
+                        val spot = OfficeFloorPlan.restRoomBedFor(slot.id)
                         val lerpT = (dt * 6.0f).coerceIn(0f, 1f)
                         val dx = spot.x - w.x
                         val dy = spot.y - w.y
@@ -265,26 +247,21 @@ fun Office3DCanvas(
     }
 
     val phase = state.effectivePhase
-    val bgTop = when (phase) {
+    val weather = state.weatherMode
+    val bgFallback = when (phase) {
         ResolvedPhase.PAGI -> StudioBgMorning
         ResolvedPhase.SIANG -> StudioBgDay
         ResolvedPhase.SORE -> StudioBgAfternoon
         ResolvedPhase.MALAM -> StudioBgNight
     }
-    val bgBottom = when (phase) {
-        ResolvedPhase.PAGI -> Color(0xFFE7E2DC)
-        ResolvedPhase.SIANG -> Color(0xFFE4E7EE)
-        ResolvedPhase.SORE -> Color(0xFFE8D8C8)
-        ResolvedPhase.MALAM -> Color(0xFF0A0F1F)
-    }
 
     fun computeCamera(size: IntSize, alpha: Float = 1f): IsoCamera {
-        val baseUnit = min(size.width / 19.5f, size.height / 14.0f)
+        val baseUnit = min(size.width / 24.5f, size.height / 19.2f)
         val unit = baseUnit * userZoom
-        // Center building nicely to the right of the slim left sidebar (like reference photo!)
-        val sidebarOffset = if (size.width > 900) size.width * 0.065f else 0f
+        // Frame the ENTIRE stepped 3-tier building + rooftop trees + front stairs cleanly in view
+        val sidebarOffset = if (size.width > 900) size.width * 0.056f else 0f
         val originX = size.width * 0.50f + sidebarOffset + userPan.x
-        val originY = size.height * 0.34f + userPan.y
+        val originY = size.height * 0.535f - 2.50f * unit + userPan.y
 
         // Continuous WIB sun/moon vector based on real Jakarta hour (0..24)
         val hf = state.effectiveHourFloat
@@ -296,8 +273,10 @@ fun Office3DCanvas(
             phase == ResolvedPhase.SORE -> ((hf - 15.0f) / 3.5f).coerceIn(0.35f, 1.0f)
             else -> 0f
         }
+        val isWeatherDark = phase.isDark || weather.isOvercast
         val coolTint = when {
-            phase.isDark -> 0.55f
+            phase.isDark -> 0.58f
+            weather == com.example.data.WeatherMode.HUJAN || weather == com.example.data.WeatherMode.BADAI -> 0.42f
             phase == ResolvedPhase.PAGI && hf < 7f -> 0.28f
             else -> 0f
         }
@@ -307,7 +286,7 @@ fun Office3DCanvas(
             unit = unit,
             alpha = alpha,
             isNight = phase.isDark,
-            warmTint = warmTint,
+            warmTint = if (isWeatherDark && !phase.isDark) warmTint * 0.3f else warmTint,
             coolTint = coolTint,
             sunShiftX = sunShiftX,
             sunShiftY = sunShiftY,
@@ -320,13 +299,13 @@ fun Office3DCanvas(
         val hitRadius = (cam.unit * 0.95f).coerceIn(32f, 68f)
         var best: AccountSlot? = null
         var bestDist = hitRadius
-        // Check visible floors first (preferring selected floor)
+        // Check visible floors (sleeping characters always live on Floor 3 inside Ruang Istirahat!)
         for (slot in state.slots) {
-            if (state.selectedFloor != 0 && slot.zone.floor > state.selectedFloor) continue
-            val w = walkers[slot.id] ?: continue
             val sleeping = state.isSlotSleeping(slot.id)
-            val idxInZone = zoneIndexMap[slot.id] ?: 0
-            val spot = OfficeFloorPlan.sleepSpotFor(slot.zone, idxInZone)
+            val effectiveFloor = if (sleeping) 3 else slot.zone.floor
+            if (state.selectedFloor != 0 && effectiveFloor != state.selectedFloor) continue
+            val w = walkers[slot.id] ?: continue
+            val spot = OfficeFloorPlan.restRoomBedFor(slot.id)
             val px = if (sleeping) spot.x else w.x
             val py = if (sleeping) spot.y else w.y
             val pz = if (sleeping) spot.z + 0.16f else OfficeFloorPlan.boundsFor(slot.zone).z + 0.45f
@@ -343,7 +322,7 @@ fun Office3DCanvas(
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+            .background(bgFallback)
             .onSizeChanged { viewport = it }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
@@ -380,60 +359,21 @@ fun Office3DCanvas(
         val cam2 = computeCamera(viewport, alpha = floor2Alpha)
         val cam3 = computeCamera(viewport, alpha = floor3Alpha)
 
-        // Atmospheric sky backdrop: twinkling stars at night, soft golden diagonal rays in morning/sunset
-        if (phase.isDark) {
-            for (si in 0..24) {
-                val sx = ((si * 137) % 100) / 100f * size.width
-                val sy = ((si * 53) % 62) / 100f * size.height
-                val twinkle = (sin((timeSec * (1.2f + (si % 4) * 0.45f) + si * 2.1f).toDouble()) * 0.5 + 0.5).toFloat()
-                drawCircle(
-                    color = Color(0xFFE0E7FF).copy(alpha = 0.25f + twinkle * 0.65f),
-                    radius = (1.1f + (si % 3) * 0.7f),
-                    center = Offset(sx, sy),
-                )
-            }
-            // Subtle soft moonlight glow orb in upper-right sky
-            val moonPos = Offset(size.width * 0.84f, size.height * 0.16f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x66C7D2FE), Color(0x186366F1), Color.Transparent),
-                    center = moonPos,
-                    radius = size.minDimension * 0.28f,
-                ),
-                radius = size.minDimension * 0.28f,
-                center = moonPos,
-            )
-        } else if (phase == ResolvedPhase.PAGI || phase == ResolvedPhase.SORE) {
-            val rayColor = if (phase == ResolvedPhase.SORE) Color(0x28FB923C) else Color(0x22FEF08A)
-            val sunAnchor = if (phase == ResolvedPhase.PAGI) {
-                Offset(size.width * 0.16f, size.height * 0.08f)
-            } else {
-                Offset(size.width * 0.88f, size.height * 0.12f)
-            }
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(rayColor, Color.Transparent),
-                    center = sunAnchor,
-                    radius = size.minDimension * 0.78f,
-                ),
-                radius = size.minDimension * 0.78f,
-                center = sunAnchor,
-            )
-        }
-
-        // Subtle studio radial highlight behind the building for crisp architectural contrast
-        drawCircle(
-            color = if (phase.isDark) Color(0xFF312E81).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.55f),
-            radius = size.minDimension * 0.72f,
-            center = Offset(cam1.originX, cam1.originY + size.height * 0.14f),
+        // Layer -1: Full-screen atmospheric living sky, celestial orb, distant hills, clouds & birds
+        drawSkyBackdrop(
+            phase = phase,
+            weather = weather,
+            hourFloat = state.effectiveHourFloat,
+            timeSec = timeSec,
         )
 
-        val simCharsByFloor = state.slots.groupBy { it.zone.floor }.mapValues { (_, list) ->
+        val simCharsByFloor = state.slots.groupBy { slot ->
+            if (state.isSlotSleeping(slot.id)) 3 else slot.zone.floor
+        }.mapValues { (_, list) ->
             list.mapNotNull { slot ->
                 val w = walkers[slot.id] ?: return@mapNotNull null
                 val sleeping = state.isSlotSleeping(slot.id)
-                val idxInZone = zoneIndexMap[slot.id] ?: 0
-                val spot = OfficeFloorPlan.sleepSpotFor(slot.zone, idxInZone)
+                val spot = OfficeFloorPlan.restRoomBedFor(slot.id)
                 SimCharacter(
                     slotId = slot.id,
                     x = if (sleeping) spot.x else w.x,
@@ -443,7 +383,7 @@ fun Office3DCanvas(
                     isWalking = w.isWalking && !sleeping,
                     isSleeping = sleeping,
                     sleepAlongY = spot.alongY,
-                    sleepNeedsMattress = spot.needsMattress,
+                    sleepNeedsMattress = false,
                 )
             }.sortedBy { it.x + it.y } // Painter's algorithm depth sort
         }
@@ -468,9 +408,9 @@ fun Office3DCanvas(
                     timeSec = timeSec,
                     isHighlighted = isFocused,
                     isDimmed = !matches,
-                    label = if (showAllLabels || isFocused || userZoom >= 1.05f) slot.name else null,
+                    label = if (showAllLabels || isFocused || userZoom >= 1.15f) slot.name else null,
                     alongY = sc.sleepAlongY,
-                    drawBaseBed = sc.sleepNeedsMattress,
+                    drawBaseBed = false,
                 )
             } else {
                 drawRealisticCharacter(
@@ -493,70 +433,89 @@ fun Office3DCanvas(
             }
         }
 
-        // Layer 0: Ground courtyard plinth & back hedges/trees
-        drawGroundAndLandscaping(cam1, timeSec)
+        val cam1Eff = computeCamera(viewport, alpha = floor1Alpha)
+        val cam2Eff = computeCamera(viewport, alpha = floor2Alpha)
+        val cam3Eff = computeCamera(viewport, alpha = floor3Alpha)
 
-        // Layer 1: Floor 1 (Kafe, Lobby Utama, Kolam & Taman)
-        drawFloor1(
-            cam = cam1,
+        // Layer 0: Clean perimeter plinth & white-curbed green lawn borders
+        drawParkBackgroundGrounds(cam1, timeSec, weather)
+
+        // Back-to-front stepped terrace painter order: L3 (Back/Top) -> L2 (Mid) -> L1 (Front/Ground)!
+        // Layer 1: Floor 3 (Studio Musik, Kreatif, RUANG ISTIRAHAT [only room with beds!], Game & Cinema)
+        drawFloor3(
+            cam = cam3Eff,
             selectedZone = state.selectedZone,
             timeSec = timeSec,
-            chars = simCharsByFloor[1].orEmpty(),
-            renderChar = { renderCharOn(cam1, it) },
+            chars = simCharsByFloor[3].orEmpty(),
+            renderChar = { renderCharOn(cam3Eff, it) },
         )
 
-        // Layer 2: Floor 2 (Command Center, Ruang Kerja, Server Lab)
-        if (floor2Alpha > 0.04f) {
-            drawFloor2(
-                cam = cam2,
-                selectedZone = state.selectedZone,
-                timeSec = timeSec,
-                chars = simCharsByFloor[2].orEmpty(),
-                renderChar = { renderCharOn(cam2, it) },
-            )
-        }
+        // Layer 2: Floor 2 (Command Center, Atrium + Elevator, Ruang Kerja, Server Lab)
+        drawFloor2(
+            cam = cam2Eff,
+            selectedZone = state.selectedZone,
+            timeSec = timeSec,
+            chars = simCharsByFloor[2].orEmpty(),
+            renderChar = { renderCharOn(cam2Eff, it) },
+        )
 
-        // Layer 3: Floor 3 (Studio Musik, Game & Bioskop, Rooftop Garden)
-        if (floor3Alpha > 0.04f) {
-            drawFloor3(
-                cam = cam3,
-                selectedZone = state.selectedZone,
-                timeSec = timeSec,
-                chars = simCharsByFloor[3].orEmpty(),
-                renderChar = { renderCharOn(cam3, it) },
-            )
-        }
+        // Layer 3: Floor 1 (Kafe Lounge, Lobby Utama + Conference + Front Stairs, Kolam & Systems)
+        drawFloor1(
+            cam = cam1Eff,
+            selectedZone = state.selectedZone,
+            timeSec = timeSec,
+            weather = weather,
+            chars = simCharsByFloor[1].orEmpty(),
+            renderChar = { renderCharOn(cam1Eff, it) },
+        )
 
-        // Signature transparent Glass Elevator Shaft spanning active floors
+        // Signature crystal-clear center Glass Elevator Shaft
         val elevTop = when (state.selectedFloor) {
-            1 -> OfficeFloorPlan.L1_Z + 0.35f
-            2 -> OfficeFloorPlan.L2_Z + 0.35f
-            else -> OfficeFloorPlan.L3_Z + 0.25f
+            1 -> OfficeFloorPlan.L1_Z + 1.85f
+            2 -> OfficeFloorPlan.L2_Z + 1.85f
+            else -> OfficeFloorPlan.L3_Z + 1.85f
         }
         drawGlassElevatorShaft(cam1, timeSec, maxFloorZ = elevTop)
 
-        // Layer 4: Front entrance stairs, hedges, foreground trees, strolling pedestrian
-        drawFrontForegroundLandscaping(cam1, timeSec)
+        // Layer 4: Clean front perimeter green strips, grand white entrance stairs & strolling visitors
+        drawParkForeground(cam1, timeSec, weather)
 
-        // Layer 5: Live Indonesian RSS Speech Bubble floating above the active chatting character
-        val headline = state.currentHeadline
-        val bubbleId = state.activeBubbleSlotId
-        if (headline != null && bubbleId != null) {
-            val bubbleSlot = slotMap[bubbleId]
-            val bubbleWalker = walkers[bubbleId]
-            if (bubbleSlot != null && bubbleWalker != null &&
-                (state.selectedFloor == 0 || bubbleSlot.zone.floor <= state.selectedFloor)
-            ) {
-                val bZ = OfficeFloorPlan.boundsFor(bubbleSlot.zone).z
-                drawIsoSpeechBubble(
-                    cam = cam1,
-                    x = bubbleWalker.x,
-                    y = bubbleWalker.y,
-                    z = bZ,
-                    headline = headline.title,
-                    source = headline.source,
-                )
+        // Layer 4.5: Foreground live weather overlay (rain streaks, mist, sunlit motes)
+        drawWeatherForeground(phase = phase, weather = weather, timeSec = timeSec)
+
+        // Layer 5: Multi-character live speech & Indonesian viral news gossip bubbles
+        val nowMs = System.currentTimeMillis()
+        val placedBubbles = mutableListOf<Offset>()
+        state.activeBubbles.values.sortedBy { it.shownAtMs }.forEach { bubble ->
+            val bSlot = slotMap[bubble.slotId] ?: return@forEach
+            val bWalker = walkers[bubble.slotId] ?: return@forEach
+            if (state.isSlotSleeping(bSlot.id)) return@forEach
+            if (state.selectedFloor != 0 && bSlot.zone.floor != state.selectedFloor) return@forEach
+            val elapsed = (nowMs - bubble.shownAtMs).coerceAtLeast(0L)
+            val progress = (elapsed.toFloat() / bubble.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+            if (progress >= 1f) return@forEach
+
+            val bZ = OfficeFloorPlan.boundsFor(bSlot.zone).z
+            val proj = cam1.project(bWalker.x, bWalker.y, bZ + 1.32f)
+            var nudgeY = 0f
+            for (prev in placedBubbles) {
+                if (kotlin.math.abs(proj.x - prev.x) < 190f && kotlin.math.abs((proj.y - nudgeY) - prev.y) < 58f) {
+                    nudgeY += 60f
+                }
             }
+            val drawnTop = drawIsoSpeechBubble(
+                cam = cam1,
+                x = bWalker.x,
+                y = bWalker.y,
+                z = bZ,
+                headline = bubble.text,
+                source = bubble.tag,
+                kind = bubble.kind,
+                speakerName = bSlot.name,
+                lifeProgress = progress,
+                yOffsetPx = nudgeY,
+            )
+            placedBubbles += Offset(proj.x, drawnTop)
         }
     }
 }

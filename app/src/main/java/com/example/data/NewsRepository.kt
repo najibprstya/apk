@@ -3,6 +3,9 @@ package com.example.data
 import android.content.Context
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -13,17 +16,21 @@ import java.util.concurrent.TimeUnit
 
 object NewsRepository {
     private const val PREF_NEWS = "museng_news"
-    private const val KEY_CACHE = "cached_headlines_v2"
+    private const val KEY_CACHE = "cached_headlines_v3"
     private const val KEY_UPDATED_AT = "updated_at"
 
     private val feeds = listOf(
         "ANTARA" to "https://www.antaranews.com/rss/terkini.xml",
         "CNN ID" to "https://www.cnnindonesia.com/nasional/rss",
+        "CNN TREN" to "https://www.cnnindonesia.com/hiburan/rss",
+        "CNN TEK" to "https://www.cnnindonesia.com/teknologi/rss",
+        "TEMPO" to "https://rss.tempo.co/nasional",
+        "CNBC ID" to "https://www.cnbcindonesia.com/news/rss",
     )
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     fun loadCached(context: Context): List<NewsHeadline> {
@@ -46,30 +53,49 @@ object NewsRepository {
     }
 
     suspend fun refreshFromRss(context: Context): List<NewsHeadline> = withContext(Dispatchers.IO) {
-        val collected = mutableListOf<NewsHeadline>()
-        for ((source, url) in feeds) {
-            runCatching {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "MusengOffice/24.0")
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val xml = response.body?.string().orEmpty()
-                        collected += parseRss(xml, source, limit = 6)
-                    }
+        val perFeedLists = coroutineScope {
+            feeds.map { (source, url) ->
+                async {
+                    runCatching {
+                        val request = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "MusengOffice/25.0")
+                            .build()
+                        client.newCall(request).execute().use { response ->
+                            if (response.isSuccessful) {
+                                val xml = response.body?.string().orEmpty()
+                                parseRss(xml, source, limit = 6)
+                            } else emptyList()
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+        }
+
+        // Round-robin interleave so headlines mix trending news, entertainment, tech & national!
+        val interleaved = mutableListOf<NewsHeadline>()
+        val seenTitles = mutableSetOf<String>()
+        val maxLen = perFeedLists.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (list in perFeedLists) {
+                val item = list.getOrNull(i) ?: continue
+                val key = item.title.lowercase().take(48)
+                if (seenTitles.add(key)) {
+                    interleaved += item
                 }
             }
         }
-        if (collected.isNotEmpty()) {
-            val serialized = collected.take(12).joinToString("\n") {
+
+        val finalItems = interleaved.take(24)
+        if (finalItems.isNotEmpty()) {
+            val serialized = finalItems.joinToString("\n") {
                 "${it.source.replace("\t", " ")}\t${it.title.replace("\t", " ").replace("\n", " ")}\t${it.link.replace("\t", "")}"
             }
             context.getSharedPreferences(PREF_NEWS, Context.MODE_PRIVATE).edit {
                 putString(KEY_CACHE, serialized)
                 putLong(KEY_UPDATED_AT, System.currentTimeMillis())
             }
-            collected.take(12)
+            finalItems
         } else {
             loadCached(context)
         }
@@ -113,7 +139,10 @@ object NewsRepository {
                 XmlPullParser.END_TAG -> {
                     val name = parser.name?.lowercase().orEmpty()
                     if (name == "item" && insideItem) {
-                        val cleanTitle = title.trim().replace(Regex("\\s+"), " ")
+                        val cleanTitle = decodeBasicEntities(title)
+                            .replace(Regex("<[^>]*>"), "")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
                         if (cleanTitle.isNotEmpty()) {
                             items += NewsHeadline(cleanTitle, source, link.trim())
                         }
@@ -126,4 +155,20 @@ object NewsRepository {
         }
         return items
     }
+
+    private fun decodeBasicEntities(input: String): String = input
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&rsquo;", "'")
+        .replace("&lsquo;", "'")
+        .replace("&rdquo;", "\"")
+        .replace("&ldquo;", "\"")
+        .replace("&ndash;", "-")
+        .replace("&mdash;", "-")
 }

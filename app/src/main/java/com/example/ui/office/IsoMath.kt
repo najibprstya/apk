@@ -1047,60 +1047,160 @@ fun DrawScope.drawIsoSpeechBubble(
     z: Float,
     headline: String,
     source: String,
-) {
-    val anchor = cam.project(x, y, z + 1.38f)
-    val short = if (headline.length > 34) headline.take(33).trimEnd() + "…" else headline
+    kind: com.example.data.BubbleKind = com.example.data.BubbleKind.GOSSIP,
+    speakerName: String? = null,
+    lifeProgress: Float = 0.5f,
+    yOffsetPx: Float = 0f,
+): Float {
+    // Smooth pop-in (0..0.10) & gentle fade-out (0.86..1.0)
+    val fadeIn = (lifeProgress / 0.10f).coerceIn(0f, 1f)
+    val fadeOut = ((1f - lifeProgress) / 0.14f).coerceIn(0f, 1f)
+    val visAlpha = (minOf(fadeIn, fadeOut) * cam.alpha).coerceIn(0f, 1f)
+    if (visAlpha < 0.04f) return 0f
+
+    val floatRise = (1f - fadeIn) * 8f + lifeProgress * 6f
+    val anchorRaw = cam.project(x, y, z + 1.32f)
+    val anchor = Offset(anchorRaw.x, anchorRaw.y - floatRise - yOffsetPx)
+
+    val maxChars = if (kind == com.example.data.BubbleKind.GOSSIP) 68 else 44
+    val trimmed = if (headline.length > maxChars) headline.take(maxChars - 1).trimEnd() + "…" else headline
+
+    var outTop = anchor.y
     drawIntoCanvas { canvas ->
-        val txtSize = (cam.unit * 0.30f).coerceIn(10.5f, 13.5f)
+        val txtSize = (cam.unit * 0.25f).coerceIn(9.5f, 12.2f)
+        val tagTxtSize = (txtSize * 0.78f).coerceIn(7.8f, 9.6f)
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = txtSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            color = if (cam.isNight) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
+            color = when {
+                cam.isNight -> 0xFFF8FAFC.toInt()
+                kind == com.example.data.BubbleKind.REPLY -> 0xFF881337.toInt()
+                kind == com.example.data.BubbleKind.OFFICE -> 0xFF0C4A6E.toInt()
+                else -> 0xFF0F172A.toInt()
+            }
+            alpha = (visAlpha * 255).toInt()
         }
         val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = txtSize * 0.78f
+            textSize = tagTxtSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            color = 0xFF4F46E5.toInt()
+            color = when (kind) {
+                com.example.data.BubbleKind.GOSSIP -> 0xFF4F46E5.toInt()
+                com.example.data.BubbleKind.REPLY -> 0xFFE11D48.toInt()
+                com.example.data.BubbleKind.OFFICE -> 0xFF0284C7.toInt()
+            }
+            alpha = (visAlpha * 255).toInt()
         }
-        val tw = bodyPaint.measureText(short)
-        val srcW = tagPaint.measureText(source)
-        val boxW = (tw + srcW + 30f).coerceIn(110f, 290f)
-        val boxH = txtSize + 18f
-        val left = anchor.x - boxW * 0.5f
-        val top = anchor.y - boxH - 8f
+        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = tagTxtSize
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = if (cam.isNight) 0xFFCBD5E1.toInt() else 0xFF64748B.toInt()
+            alpha = (visAlpha * 230).toInt()
+        }
+
+        // Clean 2-line word wrap
+        val maxTextW = if (kind == com.example.data.BubbleKind.GOSSIP) 208f else 172f
+        val words = trimmed.split(" ")
+        val lines = mutableListOf<String>()
+        var current = ""
+        for (w in words) {
+            val candidate = if (current.isEmpty()) w else "$current $w"
+            if (bodyPaint.measureText(candidate) <= maxTextW || current.isEmpty()) {
+                current = candidate
+            } else {
+                if (lines.size < 1) {
+                    lines += current
+                    current = w
+                } else {
+                    current = if (current.length > 2) "$current…" else current
+                    break
+                }
+            }
+        }
+        if (current.isNotEmpty()) lines += current
+
+        val tagText = source.uppercase()
+        val tagW = tagPaint.measureText(tagText) + 12f
+        val nameW = if (!speakerName.isNullOrBlank()) namePaint.measureText(speakerName) + 8f else 0f
+        val headerW = tagW + nameW
+        val maxLineW = lines.maxOfOrNull { bodyPaint.measureText(it) } ?: 60f
+        val contentW = maxOf(headerW, maxLineW)
+        val boxW = (contentW + 20f).coerceIn(104f, 236f)
+        val lineH = txtSize + 4.5f
+        val headerH = tagTxtSize + 8f
+        val boxH = headerH + lines.size * lineH + 11f
+
+        val clampedLeft = (anchor.x - boxW * 0.5f).coerceIn(8f, (size.width - boxW - 8f).coerceAtLeast(8f))
+        val top = (anchor.y - boxH - 8f).coerceAtLeast(52f)
+        outTop = top
+
+        val bgColorInt = when {
+            cam.isNight && kind == com.example.data.BubbleKind.REPLY -> 0xF03B1826.toInt()
+            cam.isNight && kind == com.example.data.BubbleKind.OFFICE -> 0xF0102A3A.toInt()
+            cam.isNight -> 0xF01E293B.toInt()
+            kind == com.example.data.BubbleKind.REPLY -> 0xFAFFF1F2.toInt()
+            kind == com.example.data.BubbleKind.OFFICE -> 0xFAF0F9FF.toInt()
+            else -> 0xFAFFFFFF.toInt()
+        }
+        val borderColorInt = when (kind) {
+            com.example.data.BubbleKind.GOSSIP -> if (cam.isNight) 0xFF818CF8.toInt() else 0xFFC7D2FE.toInt()
+            com.example.data.BubbleKind.REPLY -> if (cam.isNight) 0xFFFB7185.toInt() else 0xFFFECDD3.toInt()
+            com.example.data.BubbleKind.OFFICE -> if (cam.isNight) 0xFF38BDF8.toInt() else 0xFFBAE6FD.toInt()
+        }
+        val tagBgColorInt = when (kind) {
+            com.example.data.BubbleKind.GOSSIP -> if (cam.isNight) 0xFF312E81.toInt() else 0xFFEEF2FF.toInt()
+            com.example.data.BubbleKind.REPLY -> if (cam.isNight) 0xFF881337.toInt() else 0xFFFFE4E6.toInt()
+            com.example.data.BubbleKind.OFFICE -> if (cam.isNight) 0xFF0C4A6E.toInt() else 0xFFE0F2FE.toInt()
+        }
 
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x280F172A
+            color = android.graphics.Color.argb((visAlpha * 46).toInt(), 15, 23, 42)
         }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (cam.isNight) 0xF21E293B.toInt() else 0xFAFFFFFF.toInt()
+            color = bgColorInt
+            alpha = ((bgColorInt ushr 24) * visAlpha).toInt().coerceIn(0, 255)
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.6f
-            color = if (cam.isNight) 0xFF6366F1.toInt() else 0xFFE0E7FF.toInt()
+            strokeWidth = 1.5f
+            color = borderColorInt
+            alpha = (visAlpha * 235).toInt()
         }
 
-        val rect = android.graphics.RectF(left, top, left + boxW, top + boxH)
+        val rect = android.graphics.RectF(clampedLeft, top, clampedLeft + boxW, top + boxH)
         canvas.nativeCanvas.drawRoundRect(
-            android.graphics.RectF(left, top + 3f, left + boxW, top + boxH + 3f),
-            16f, 16f, shadowPaint,
+            android.graphics.RectF(clampedLeft, top + 3f, clampedLeft + boxW, top + boxH + 3f),
+            15f, 15f, shadowPaint,
         )
-        canvas.nativeCanvas.drawRoundRect(rect, 16f, 16f, bgPaint)
-        canvas.nativeCanvas.drawRoundRect(rect, 16f, 16f, borderPaint)
+        canvas.nativeCanvas.drawRoundRect(rect, 15f, 15f, bgPaint)
+        canvas.nativeCanvas.drawRoundRect(rect, 15f, 15f, borderPaint)
 
+        // Small speech tail pointing cleanly toward speaker
+        val tailX = anchor.x.coerceIn(clampedLeft + 14f, clampedLeft + boxW - 14f)
         val tail = android.graphics.Path().apply {
-            moveTo(anchor.x - 6f, top + boxH - 1f)
-            lineTo(anchor.x + 6f, top + boxH - 1f)
-            lineTo(anchor.x, anchor.y)
+            moveTo(tailX - 5.5f, top + boxH - 1f)
+            lineTo(tailX + 5.5f, top + boxH - 1f)
+            lineTo(tailX, top + boxH + 7.5f)
             close()
         }
         canvas.nativeCanvas.drawPath(tail, bgPaint)
 
-        val tagRect = android.graphics.RectF(left + 8f, top + 6f, left + 16f + srcW, top + boxH - 6f)
-        val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFEEF2FF.toInt() }
-        canvas.nativeCanvas.drawRoundRect(tagRect, 8f, 8f, tagBg)
-        canvas.nativeCanvas.drawText(source, left + 12f, top + boxH * 0.62f, tagPaint)
-        canvas.nativeCanvas.drawText(short, left + 22f + srcW, top + boxH * 0.64f, bodyPaint)
+        // Header tag pill + optional speaker name
+        val tagRect = android.graphics.RectF(clampedLeft + 8f, top + 6f, clampedLeft + 8f + tagW, top + 6f + headerH - 2f)
+        val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tagBgColorInt
+            alpha = (visAlpha * 255).toInt()
+        }
+        canvas.nativeCanvas.drawRoundRect(tagRect, 7f, 7f, tagBg)
+        canvas.nativeCanvas.drawText(tagText, clampedLeft + 14f, top + 6f + (headerH - 2f) * 0.72f, tagPaint)
+        if (!speakerName.isNullOrBlank()) {
+            canvas.nativeCanvas.drawText(speakerName, clampedLeft + 13f + tagW, top + 6f + (headerH - 2f) * 0.72f, namePaint)
+        }
+
+        // Wrapped message lines
+        lines.forEachIndexed { idx, lineText ->
+            val ly = top + 6f + headerH + idx * lineH + txtSize * 0.85f
+            canvas.nativeCanvas.drawText(lineText, clampedLeft + 10f, ly, bodyPaint)
+        }
     }
+    return outTop
 }

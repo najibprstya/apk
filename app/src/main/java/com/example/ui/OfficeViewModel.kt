@@ -4,12 +4,15 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccountSlot
+import com.example.data.BubbleKind
+import com.example.data.CharacterBubble
 import com.example.data.LightingMode
 import com.example.data.NewsHeadline
 import com.example.data.NewsRepository
 import com.example.data.OfficeZone
 import com.example.data.ResolvedPhase
 import com.example.data.SlotPrefsRepository
+import com.example.data.WeatherMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +39,7 @@ data class OfficeUiState(
     val searchQuery: String = "",
     val favoritesOnly: Boolean = false,
     val lightingMode: LightingMode = LightingMode.AUTO,
+    val weatherMode: WeatherMode = WeatherMode.CERAH,
     val clockText: String = "--.--",
     val clockPhase: ResolvedPhase = ResolvedPhase.SIANG,
     val wibHourFloat: Float = 12f,
@@ -45,6 +49,7 @@ data class OfficeUiState(
     val isRefreshingNews: Boolean = false,
     val activeHeadlineIndex: Int = 0,
     val activeBubbleSlotId: Int? = null,
+    val activeBubbles: Map<Int, CharacterBubble> = emptyMap(),
     val newsPanelExpanded: Boolean = false,
     val editingSlot: AccountSlot? = null,
     val showAboutDialog: Boolean = false,
@@ -106,6 +111,60 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<OfficeUiState> = _uiState.asStateFlow()
 
     private var commandSeq = 1L
+    private var speakerCursor = 0
+    private var chatterTick = 0
+
+    private val gossipLeadIns = listOf(
+        "Eh udah baca? ",
+        "Lagi viral nih: ",
+        "Rame banget di online: ",
+        "Barusan lewat FYP: ",
+        "Tau berita ini gak? ",
+        "Gosip panas nih: ",
+        "Waduh rame nih: ",
+        "Seriusan ini?! ",
+    )
+
+    private val replyLines = listOf(
+        "Beneran tuh? Spill dong!",
+        "Aku juga liat tadi!",
+        "Pantesan dari tadi rame!",
+        "Seru banget bahasannya!",
+        "Cek link beritanya ah!",
+        "Wkwk ada-ada aja nih",
+        "Kok baru tau aku ya!",
+        "Wah wajib dibahas nih!",
+        "Setuju sih, lagi trending!",
+        "Santai dulu sambil nyimak!",
+    )
+
+    private val officeMorningLines = listOf(
+        "Selamat pagi guys!",
+        "Ngopi dulu biar melek!",
+        "Semangat ya hari ini!",
+        "Udah sarapan belum?",
+    )
+
+    private val officeDayLines = listOf(
+        "Siapa mau titip es kopi?",
+        "Makan siang apa hari ini?",
+        "Fokus bentar yuk!",
+        "Ruang sebelah seru nih!",
+    )
+
+    private val officeAfternoonLines = listOf(
+        "Bentaran lagi pulang nih!",
+        "Sore-sore enak ngemil!",
+        "Langitnya cakep banget!",
+        "Nongkrong di kafe yuk!",
+    )
+
+    private val officeNightLines = listOf(
+        "Lembur dikit dulu deh",
+        "Masih rame aja nih!",
+        "Ngantuk nih, bentar tidur",
+        "Malam-malam masih ngobrol!",
+    )
 
     init {
         val loadedSlots = SlotPrefsRepository.loadAll(application)
@@ -118,12 +177,13 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 clockText = clockText,
                 clockPhase = phase,
                 wibHourFloat = hf,
-                lightingMode = LightingMode.AUTO, // Live sync with real Asia/Jakarta (WIB) time
+                lightingMode = LightingMode.AUTO,
             )
         }
         startClockTicker()
         refreshNews()
         startBubbleCycle()
+        startPeriodicNewsRefresh()
     }
 
     private fun startClockTicker() {
@@ -148,30 +208,198 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun startBubbleCycle() {
+    private fun startPeriodicNewsRefresh() {
         viewModelScope.launch {
             while (true) {
-                delay(7_500L)
-                _uiState.update { state ->
-                    if (state.headlines.isEmpty() || state.slots.isEmpty()) {
-                        state.copy(activeBubbleSlotId = null)
-                    } else {
-                        val awakeFiltered = state.slots.filter { state.matchesFilter(it) && !state.isSlotSleeping(it.id) }
-                        if (awakeFiltered.isEmpty()) {
-                            // Everyone is fast asleep — keep the office quiet and peaceful!
-                            state.copy(activeBubbleSlotId = null)
-                        } else {
-                            val nextIdx = (state.activeHeadlineIndex + 1) % state.headlines.size
-                            val slot = awakeFiltered[nextIdx % awakeFiltered.size]
-                            state.copy(
-                                activeHeadlineIndex = nextIdx,
-                                activeBubbleSlotId = slot.id,
-                            )
-                        }
-                    }
-                }
+                delay(10 * 60_000L)
+                refreshNews()
             }
         }
+    }
+
+    /**
+     * Multi-character office chatter & Indonesian viral news gossip engine:
+     * Keeps 3 characters conversing naturally at a time, rotating across EVERY awake character!
+     */
+    private fun startBubbleCycle() {
+        viewModelScope.launch {
+            // Immediate lively welcome bubbles on startup!
+            delay(450L)
+            emitNextBubbleBatch(initialSeed = true)
+
+            while (true) {
+                delay(2_900L)
+                emitNextBubbleBatch(initialSeed = false)
+            }
+        }
+    }
+
+    private fun emitNextBubbleBatch(initialSeed: Boolean) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val awake = state.slots.filter { state.matchesFilter(it) && !state.isSlotSleeping(it.id) }
+            if (awake.isEmpty()) {
+                return@update state.copy(activeBubbles = emptyMap(), activeBubbleSlotId = null)
+            }
+
+            // Prune expired bubbles and any slot that went to sleep
+            val kept = state.activeBubbles.filterValues { bubble ->
+                (now - bubble.shownAtMs) < bubble.durationMs &&
+                    awake.any { it.id == bubble.slotId }
+            }.toMutableMap()
+
+            val toAddCount = if (initialSeed) awake.size.coerceAtMost(3) else 1
+            var headlineIdx = state.activeHeadlineIndex
+            var latestSlotId = state.activeBubbleSlotId
+
+            repeat(toAddCount) {
+                val maxActive = if (awake.size >= 3) 3 else awake.size
+                if (kept.size >= maxActive) {
+                    val oldestKey = kept.minByOrNull { it.value.shownAtMs }?.key
+                    if (oldestKey != null) kept.remove(oldestKey)
+                }
+
+                // Prefer characters who aren't currently speaking so EVERY character gets a turn!
+                val available = awake.filter { it.id !in kept.keys }
+                val speaker = if (available.isNotEmpty()) {
+                    available[speakerCursor % available.size]
+                } else {
+                    awake[speakerCursor % awake.size]
+                }
+                speakerCursor++
+                chatterTick++
+
+                val bubble = buildBubbleFor(
+                    slot = speaker,
+                    state = state,
+                    headlineIdx = headlineIdx,
+                    now = now,
+                )
+                if (bubble.kind == BubbleKind.GOSSIP && state.headlines.isNotEmpty()) {
+                    headlineIdx = (headlineIdx + 1) % state.headlines.size
+                }
+                kept[speaker.id] = bubble
+                latestSlotId = speaker.id
+            }
+
+            state.copy(
+                activeBubbles = kept,
+                activeBubbleSlotId = latestSlotId,
+                activeHeadlineIndex = headlineIdx,
+            )
+        }
+    }
+
+    private fun buildBubbleFor(
+        slot: AccountSlot,
+        state: OfficeUiState,
+        headlineIdx: Int,
+        now: Long,
+    ): CharacterBubble {
+        val hasNews = state.headlines.isNotEmpty()
+        val roll = chatterTick % 5
+
+        // ~60% viral news gossip, ~20% playful coworker reply, ~20% live weather/time/office banter
+        return when {
+            hasNews && roll in listOf(0, 1, 3) -> {
+                val item = state.headlines[headlineIdx % state.headlines.size]
+                val lead = gossipLeadIns[(chatterTick + slot.id) % gossipLeadIns.size]
+                CharacterBubble(
+                    slotId = slot.id,
+                    text = "$lead${item.title}",
+                    tag = item.source,
+                    kind = BubbleKind.GOSSIP,
+                    shownAtMs = now,
+                    durationMs = 7_600L,
+                )
+            }
+            hasNews && roll == 2 -> {
+                CharacterBubble(
+                    slotId = slot.id,
+                    text = replyLines[(chatterTick + slot.id) % replyLines.size],
+                    tag = "BALAS",
+                    kind = BubbleKind.REPLY,
+                    shownAtMs = now,
+                    durationMs = 5_400L,
+                )
+            }
+            else -> {
+                val weatherLine = when (state.weatherMode) {
+                    WeatherMode.HUJAN -> "Di luar lagi hujan nih!"
+                    WeatherMode.BADAI -> "Waduh petirnya gede banget!"
+                    WeatherMode.BERKABUT -> "Berkabut banget ya hari ini"
+                    WeatherMode.BERAWAN -> "Adem nih lagi berawan"
+                    WeatherMode.CERAH -> null
+                }
+                val text = if (weatherLine != null && chatterTick % 2 == 0) {
+                    weatherLine
+                } else {
+                    val pool = when (state.effectivePhase) {
+                        ResolvedPhase.PAGI -> officeMorningLines
+                        ResolvedPhase.SIANG -> officeDayLines
+                        ResolvedPhase.SORE -> officeAfternoonLines
+                        ResolvedPhase.MALAM -> officeNightLines
+                    }
+                    if (!hasNews && chatterTick % 3 == 0) {
+                        "Lagi cek berita viral terbaru nih..."
+                    } else {
+                        pool[(chatterTick + slot.id) % pool.size]
+                    }
+                }
+                CharacterBubble(
+                    slotId = slot.id,
+                    text = text,
+                    tag = if (weatherLine != null && text == weatherLine) "CUACA" else "OBROLAN",
+                    kind = BubbleKind.OFFICE,
+                    shownAtMs = now,
+                    durationMs = 5_800L,
+                )
+            }
+        }
+    }
+
+    /**
+     * Triggered when user taps a headline inside the "Hari ini" news drawer:
+     * Immediately sparks a live office conversation about that exact viral headline!
+     */
+    fun broadcastHeadline(headline: NewsHeadline) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
+            if (awake.isEmpty()) return@update state
+            val announcer = awake[speakerCursor % awake.size]
+            val reactor = if (awake.size > 1) awake[(speakerCursor + 1) % awake.size] else null
+            speakerCursor += 2
+
+            val bubbles = mutableMapOf<Int, CharacterBubble>()
+            bubbles[announcer.id] = CharacterBubble(
+                slotId = announcer.id,
+                text = "Eh guys, baca nih! ${headline.title}",
+                tag = headline.source,
+                kind = BubbleKind.GOSSIP,
+                shownAtMs = now,
+                durationMs = 8_200L,
+            )
+            if (reactor != null) {
+                bubbles[reactor.id] = CharacterBubble(
+                    slotId = reactor.id,
+                    text = "Wah seriusan tuh?! Rame banget!",
+                    tag = "BALAS",
+                    kind = BubbleKind.REPLY,
+                    shownAtMs = now + 220L,
+                    durationMs = 7_200L,
+                )
+            }
+            val foundIdx = state.headlines.indexOfFirst { it.title == headline.title }.coerceAtLeast(0)
+            state.copy(
+                activeBubbles = bubbles,
+                activeBubbleSlotId = announcer.id,
+                activeHeadlineIndex = foundIdx,
+                newsPanelExpanded = false,
+                wakingToast = "${announcer.name} mulai ngomongin berita ${headline.source}!",
+            )
+        }
+        scheduleToastClear()
     }
 
     private fun currentWibClock(): Triple<String, ResolvedPhase, Float> {
@@ -237,21 +465,61 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 LightingMode.MALAM -> true
                 else -> false
             }
-            // Entering night puts characters to sleep naturally
             val nextAwake = if (!state.isNight && nextIsNight) emptySet() else state.awakeSlotIds
             state.copy(
                 lightingMode = next,
                 awakeSlotIds = nextAwake,
+                activeBubbles = if (nextIsNight && nextAwake.isEmpty()) emptyMap() else state.activeBubbles,
                 activeBubbleSlotId = if (nextIsNight && nextAwake.isEmpty()) null else state.activeBubbleSlotId,
             )
         }
     }
 
-    fun wakeSlot(slot: AccountSlot) {
+    fun cycleWeatherMode() {
+        val now = System.currentTimeMillis()
         _uiState.update { state ->
+            val order = WeatherMode.entries
+            val next = order[(order.indexOf(state.weatherMode) + 1) % order.size]
+            val reaction = when (next) {
+                WeatherMode.HUJAN -> "Eh turun hujan nih di luar!"
+                WeatherMode.BADAI -> "Waduh badai & petir, hati-hati ya!"
+                WeatherMode.BERKABUT -> "Wah berkabut tebal nih!"
+                WeatherMode.BERAWAN -> "Langitnya adem berawan nih"
+                WeatherMode.CERAH -> "Cerah lagi nih, seger!"
+            }
+            val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
+            val updatedBubbles = state.activeBubbles.toMutableMap()
+            awake.firstOrNull()?.let { speaker ->
+                updatedBubbles[speaker.id] = CharacterBubble(
+                    slotId = speaker.id,
+                    text = reaction,
+                    tag = "CUACA",
+                    kind = BubbleKind.OFFICE,
+                    shownAtMs = now,
+                    durationMs = 5_200L,
+                )
+            }
+            state.copy(weatherMode = next, activeBubbles = updatedBubbles)
+        }
+    }
+
+    fun wakeSlot(slot: AccountSlot) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val updatedBubbles = state.activeBubbles.toMutableMap()
+            updatedBubbles[slot.id] = CharacterBubble(
+                slotId = slot.id,
+                text = "Hoam... ada berita apa nih?",
+                tag = "BANGUN",
+                kind = BubbleKind.OFFICE,
+                shownAtMs = now,
+                durationMs = 5_500L,
+            )
             state.copy(
                 awakeSlotIds = state.awakeSlotIds + slot.id,
                 selectedSlotId = slot.id,
+                activeBubbles = updatedBubbles,
+                activeBubbleSlotId = slot.id,
                 wakingToast = "${slot.name} sudah bangun! Ketuk lagi untuk membuka akun.",
             )
         }
@@ -262,8 +530,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             state.copy(
                 awakeSlotIds = state.awakeSlotIds - slot.id,
+                activeBubbles = state.activeBubbles - slot.id,
                 activeBubbleSlotId = if (state.activeBubbleSlotId == slot.id) null else state.activeBubbleSlotId,
-                wakingToast = "${slot.name} kembali tidur.",
+                wakingToast = "${slot.name} kembali tidur di Ruang Istirahat.",
             )
         }
         scheduleToastClear()
@@ -276,6 +545,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 wakingToast = "Semua karakter sudah dibangunkan!",
             )
         }
+        emitNextBubbleBatch(initialSeed = true)
         scheduleToastClear()
     }
 
@@ -283,8 +553,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             state.copy(
                 awakeSlotIds = emptySet(),
+                activeBubbles = emptyMap(),
                 activeBubbleSlotId = null,
-                wakingToast = "Semua karakter beristirahat.",
+                wakingToast = "Semua karakter tidur di Ruang Istirahat.",
             )
         }
         scheduleToastClear()
@@ -334,8 +605,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun showSlotNewsBubble(slotId: Int) {
-        _uiState.update {
-            it.copy(
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val slot = state.slots.firstOrNull { it.id == slotId } ?: return@update state
+            val bubble = buildBubbleFor(slot, state, state.activeHeadlineIndex, now)
+            state.copy(
+                activeBubbles = state.activeBubbles + (slotId to bubble),
                 activeBubbleSlotId = slotId,
                 selectedSlotId = slotId,
             )
@@ -352,8 +627,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     headlines = fresh,
                     isRefreshingNews = false,
                     activeHeadlineIndex = 0,
-                    activeBubbleSlotId = if (fresh.isNotEmpty()) it.slots.firstOrNull()?.id else null,
                 )
+            }
+            if (fresh.isNotEmpty()) {
+                emitNextBubbleBatch(initialSeed = true)
             }
         }
     }

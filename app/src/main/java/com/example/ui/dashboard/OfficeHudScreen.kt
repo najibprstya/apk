@@ -42,8 +42,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dns
@@ -60,6 +62,9 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Thunderstorm
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -90,8 +95,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AccountSlot
 import com.example.data.LightingMode
+import com.example.data.NewsHeadline
 import com.example.data.OfficeZone
 import com.example.data.ResolvedPhase
+import com.example.data.WeatherMode
 import com.example.ui.OfficeUiState
 import com.example.ui.office.Office3DCanvas
 import com.example.ui.theme.AmberBadge
@@ -117,10 +124,12 @@ fun OfficeHudScreen(
     onSearchChange: (String) -> Unit,
     onFavoritesToggle: (Boolean) -> Unit,
     onCycleLighting: () -> Unit,
+    onCycleWeather: () -> Unit,
     onZoomBy: (Float) -> Unit,
     onResetCamera: () -> Unit,
     onToggleNews: () -> Unit,
     onRefreshNews: () -> Unit,
+    onBroadcastHeadline: (NewsHeadline) -> Unit,
     onOpenAbout: () -> Unit,
     onOpenManage: () -> Unit,
     onWakeAll: () -> Unit,
@@ -383,8 +392,52 @@ fun OfficeHudScreen(
                                     } else {
                                         state.effectivePhase.label
                                     },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                     color = textPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        // Weather toggle pill (Cerah / Berawan / Hujan / Badai / Berkabut)
+                        val isStormy = state.weatherMode == WeatherMode.HUJAN || state.weatherMode == WeatherMode.BADAI
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    when {
+                                        isStormy && isNight -> Color(0xFF1E3A5F)
+                                        isStormy -> Color(0xFFE0F2FE)
+                                        isNight -> Color(0xFF1E293B)
+                                        else -> Color(0xFFF8FAFC)
+                                    },
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isStormy) Color(0xFF38BDF8).copy(alpha = 0.65f) else hudBorder,
+                                    RoundedCornerShape(14.dp),
+                                )
+                                .clickable(onClick = onCycleWeather)
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("weather_toggle_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = weatherIcon(state.weatherMode),
+                                    contentDescription = "Mode cuaca ${state.weatherMode.label}",
+                                    tint = weatherTint(state.weatherMode, isNight),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = state.weatherMode.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    color = textPrimary,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -687,23 +740,30 @@ fun OfficeHudScreen(
                             }
                             if (state.headlines.isEmpty()) {
                                 Text(
-                                    text = "Menarik berita RSS ANTARA & CNN Indonesia. Ketuk segarkan jika sedang offline.",
+                                    text = "Menarik berita viral dari ANTARA, CNN Indonesia, TEMPO & CNBC. Ketuk segarkan jika sedang offline.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = textMuted,
                                     modifier = Modifier.padding(vertical = 8.dp),
                                 )
                             } else {
+                                Text(
+                                    text = "Ketuk berita agar karakter langsung ngomongin!",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                    color = textMuted,
+                                    modifier = Modifier.padding(bottom = 5.dp),
+                                )
                                 LazyColumn(
-                                    modifier = Modifier.heightIn(max = 175.dp),
+                                    modifier = Modifier.heightIn(max = 185.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    items(state.headlines.take(6)) { item ->
+                                    items(state.headlines.take(10)) { item ->
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(11.dp))
                                                 .background(if (isNight) Color(0xFF0F172A) else Color(0xFFF8FAFC))
                                                 .border(0.8.dp, hudBorder.copy(alpha = 0.7f), RoundedCornerShape(11.dp))
+                                                .clickable { onBroadcastHeadline(item) }
                                                 .padding(8.dp),
                                         ) {
                                             Text(
@@ -958,4 +1018,20 @@ private fun lightingIcon(mode: LightingMode, phase: ResolvedPhase): ImageVector 
     phase == ResolvedPhase.MALAM -> Icons.Rounded.DarkMode
     phase == ResolvedPhase.SORE || phase == ResolvedPhase.PAGI -> Icons.Rounded.WbTwilight
     else -> Icons.Rounded.LightMode
+}
+
+private fun weatherIcon(weather: WeatherMode): ImageVector = when (weather) {
+    WeatherMode.CERAH -> Icons.Rounded.WbSunny
+    WeatherMode.BERAWAN -> Icons.Rounded.Cloud
+    WeatherMode.HUJAN -> Icons.Rounded.WaterDrop
+    WeatherMode.BADAI -> Icons.Rounded.Thunderstorm
+    WeatherMode.BERKABUT -> Icons.Rounded.Air
+}
+
+private fun weatherTint(weather: WeatherMode, isNight: Boolean): Color = when (weather) {
+    WeatherMode.CERAH -> if (isNight) Color(0xFFFDE047) else Color(0xFFF59E0B)
+    WeatherMode.BERAWAN -> if (isNight) Color(0xFFCBD5E1) else Color(0xFF64748B)
+    WeatherMode.HUJAN -> if (isNight) Color(0xFF7DD3FC) else Color(0xFF0284C7)
+    WeatherMode.BADAI -> if (isNight) Color(0xFFC4B5FD) else Color(0xFF6D28D9)
+    WeatherMode.BERKABUT -> if (isNight) Color(0xFF94A3B8) else Color(0xFF475569)
 }
