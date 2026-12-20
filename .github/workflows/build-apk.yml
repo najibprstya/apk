@@ -15,9 +15,13 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: Buat debug keystore
+      - uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: debug-keystore-v1
+      - name: Buat debug keystore (kalau belum ada)
         run: |
-          keytool -genkeypair -v -keystore debug.keystore \
+          [ -f debug.keystore ] || keytool -genkeypair -v -keystore debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
