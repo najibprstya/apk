@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.example.data.AccountSlot
 import com.example.data.CharacterActivity
 import com.example.data.OfficeZone
@@ -722,9 +723,12 @@ fun Office3DCanvas(
             val bZ = if (effFloor == 2) OfficeFloorPlan.L2_Z + OfficeFloorPlan.SLAB_H else OfficeFloorPlan.L1_Z + OfficeFloorPlan.SLAB_H
             val proj = cam1.project(bWalker.x, bWalker.y, bZ + 1.32f)
             var nudgeY = 0f
+            val overlapX = 165.dp.toPx()
+            val overlapY = 56.dp.toPx()
+            val stepY = 58.dp.toPx()
             for (prev in placedBubbles) {
-                if (abs(proj.x - prev.x) < 190f && abs((proj.y - nudgeY) - prev.y) < 58f) {
-                    nudgeY += 60f
+                if (abs(proj.x - prev.x) < overlapX && abs((proj.y - nudgeY) - prev.y) < overlapY) {
+                    nudgeY += stepY
                 }
             }
             val drawnTop = drawIsoSpeechBubble(

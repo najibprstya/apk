@@ -1,6 +1,8 @@
 package com.example.ui.dashboard
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -8,8 +10,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -76,12 +78,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -138,6 +143,7 @@ fun OfficeHudScreen(
     onTriggerActivity: (CharacterActivity) -> Unit,
     onTriggerGossip: () -> Unit,
     onToggleNews: () -> Unit,
+    onCloseNews: () -> Unit,
     onRefreshNews: () -> Unit,
     onBroadcastHeadline: (NewsHeadline) -> Unit,
     onOpenAbout: () -> Unit,
@@ -773,46 +779,80 @@ fun OfficeHudScreen(
                         onClick = { onTriggerActivity(CharacterActivity.NAPPING) },
                     )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(6.dp))
+            // --- TOP-CENTER AUTO-DISMISSING NEWS POPUP ("muncul popup di tengah atas lalu hilang") ---
+            val popupTimerProgress = remember(state.newsPopupKey, state.newsPanelExpanded) { Animatable(1f) }
+            LaunchedEffect(state.newsPanelExpanded, state.newsPopupKey, state.isRefreshingNews) {
+                if (state.newsPanelExpanded && !state.isRefreshingNews) {
+                    popupTimerProgress.snapTo(1f)
+                    popupTimerProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 7000, easing = LinearEasing),
+                    )
+                    onCloseNews()
+                }
+            }
 
-                AnimatedVisibility(
-                    visible = state.newsPanelExpanded,
-                    enter = fadeIn() + slideInHorizontally { it / 2 },
-                    exit = fadeOut() + slideOutHorizontally { it / 2 },
+            AnimatedVisibility(
+                visible = state.newsPanelExpanded,
+                enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { -it / 2 },
+                exit = fadeOut(tween(240)) + slideOutVertically(tween(240)) { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp, start = 164.dp, end = 164.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = hudBg,
+                    border = BorderStroke(1.dp, glassBorderBrush),
+                    shadowElevation = 14.dp,
+                    modifier = Modifier
+                        .widthIn(min = 280.dp, max = 460.dp)
+                        .fillMaxWidth()
+                        .testTag("news_top_center_popup"),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = hudBg,
-                        border = BorderStroke(1.dp, hudBorder),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.widthIn(max = 264.dp),
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(AmberBadge),
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(AmberBadge),
+                                )
+                                Column {
                                     Text(
                                         text = "Berita Viral Terkini",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
                                         color = textPrimary,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = state.newsUpdatedLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = textMuted,
+                                        maxLines = 1,
                                     )
                                 }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (state.isRefreshingNews) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp)
+                                            .size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = IndigoPrimary,
                                     )
@@ -823,58 +863,95 @@ fun OfficeHudScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Refresh,
-                                            contentDescription = "Muat ulang berita",
+                                            contentDescription = "Perbarui berita 24 jam",
                                             tint = IndigoPrimary,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onCloseNews,
+                                    modifier = Modifier.testTag("close_news_popup_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Tutup berita",
+                                        tint = textMuted,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.headlines.isEmpty()) {
+                            Text(
+                                text = if (state.isRefreshingNews) {
+                                    "Mengambil berita terbaru 24 jam terakhir dari ANTARA, CNN ID, TEMPO & CNBC..."
+                                } else {
+                                    "Belum ada berita tersimpan. Ketuk ikon segarkan untuk memuat berita terbaru."
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = textMuted,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .heightIn(max = 165.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(state.headlines.take(10)) { item ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(if (isNight) Color(0xFF0F172A) else Color(0xFFF8FAFC))
+                                            .border(0.8.dp, hudBorder.copy(alpha = 0.7f), RoundedCornerShape(11.dp))
+                                            .clickable { onBroadcastHeadline(item) }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = item.source,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                                color = IndigoPrimary,
+                                            )
+                                            Text(
+                                                text = item.publishedLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                                color = textMuted,
+                                            )
+                                        }
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = textPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
                             }
-                            if (state.headlines.isEmpty()) {
-                                Text(
-                                    text = "Menarik berita viral dari ANTARA, CNN Indonesia, TEMPO & CNBC. Ketuk segarkan jika sedang offline.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = textMuted,
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                )
-                            } else {
-                                Text(
-                                    text = "Ketuk berita agar karakter langsung ngomongin!",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                                    color = textMuted,
-                                    modifier = Modifier.padding(bottom = 5.dp),
-                                )
-                                LazyColumn(
-                                    modifier = Modifier.heightIn(max = 185.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    items(state.headlines.take(10)) { item ->
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(11.dp))
-                                                .background(if (isNight) Color(0xFF0F172A) else Color(0xFFF8FAFC))
-                                                .border(0.8.dp, hudBorder.copy(alpha = 0.7f), RoundedCornerShape(11.dp))
-                                                .clickable { onBroadcastHeadline(item) }
-                                                .padding(8.dp),
-                                        ) {
-                                            Text(
-                                                text = item.source,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                                                color = IndigoPrimary,
-                                            )
-                                            Text(
-                                                text = item.title,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
-                                                color = textPrimary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
+
+                        Spacer(modifier = Modifier.height(7.dp))
+                        LinearProgressIndicator(
+                            progress = { if (state.isRefreshingNews) 1f else popupTimerProgress.value },
+                            color = IndigoPrimary,
+                            trackColor = hudBorder.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                        )
                     }
                 }
             }

@@ -12,6 +12,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -1063,7 +1065,7 @@ fun DrawScope.drawIsoCharacter(
     if (showLabel && label != null && charAlpha > 0.45f) {
         val labelPos = Offset(headCenter.x, headCenter.y - headR * 2.2f)
         drawIntoCanvas { canvas ->
-            val textSize = (cam.unit * 0.30f).coerceIn(10f, 15f)
+            val textSize = maxOf(9.sp.toPx(), cam.unit * 0.30f).coerceIn(9.sp.toPx(), 12.sp.toPx())
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.textSize = textSize
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -1071,8 +1073,8 @@ fun DrawScope.drawIsoCharacter(
                 color = if (cam.isNight) android.graphics.Color.WHITE else 0xFF0F172A.toInt()
             }
             val tw = paint.measureText(label)
-            val padX = 9f
-            val h = textSize + 9f
+            val padX = 6.dp.toPx()
+            val h = textSize + 6.dp.toPx()
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (isHighlighted) 0xF04F46E5.toInt()
                 else if (cam.isNight) 0xDC1E293B.toInt()
@@ -1118,8 +1120,8 @@ fun DrawScope.drawIsoSpeechBubble(
 
     var outTop = anchor.y
     drawIntoCanvas { canvas ->
-        val txtSize = (cam.unit * 0.25f).coerceIn(9.5f, 12.2f)
-        val tagTxtSize = (txtSize * 0.78f).coerceIn(7.8f, 9.6f)
+        val txtSize = maxOf(10.5.sp.toPx(), cam.unit * 0.32f).coerceIn(10.5.sp.toPx(), 13.5.sp.toPx())
+        val tagTxtSize = (txtSize * 0.80f).coerceIn(8.5.sp.toPx(), 10.5.sp.toPx())
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = txtSize
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -1148,8 +1150,8 @@ fun DrawScope.drawIsoSpeechBubble(
             alpha = (visAlpha * 230).toInt()
         }
 
-        // Clean 2-line word wrap
-        val maxTextW = if (kind == com.example.data.BubbleKind.GOSSIP) 208f else 172f
+        // Clean 2-line word wrap in density-scaled width
+        val maxTextW = if (kind == com.example.data.BubbleKind.GOSSIP) 190.dp.toPx() else 156.dp.toPx()
         val words = trimmed.split(" ")
         val lines = mutableListOf<String>()
         var current = ""
@@ -1169,19 +1171,24 @@ fun DrawScope.drawIsoSpeechBubble(
         }
         if (current.isNotEmpty()) lines += current
 
+        val padH = 9.dp.toPx()
+        val padV = 5.dp.toPx()
         val tagText = source.uppercase()
-        val tagW = tagPaint.measureText(tagText) + 12f
-        val nameW = if (!speakerName.isNullOrBlank()) namePaint.measureText(speakerName) + 8f else 0f
+        val tagW = tagPaint.measureText(tagText) + 10.dp.toPx()
+        val nameW = if (!speakerName.isNullOrBlank()) namePaint.measureText(speakerName) + 6.dp.toPx() else 0f
         val headerW = tagW + nameW
-        val maxLineW = lines.maxOfOrNull { bodyPaint.measureText(it) } ?: 60f
+        val maxLineW = lines.maxOfOrNull { bodyPaint.measureText(it) } ?: 48.dp.toPx()
         val contentW = maxOf(headerW, maxLineW)
-        val boxW = (contentW + 20f).coerceIn(104f, 236f)
-        val lineH = txtSize + 4.5f
-        val headerH = tagTxtSize + 8f
-        val boxH = headerH + lines.size * lineH + 11f
+        val boxW = (contentW + padH * 2f).coerceIn(102.dp.toPx(), 214.dp.toPx())
+        val lineH = txtSize + 3.5.dp.toPx()
+        val headerH = tagTxtSize + 6.dp.toPx()
+        val boxH = headerH + lines.size * lineH + padV * 2f
+        val cornerR = 11.dp.toPx()
 
-        val clampedLeft = (anchor.x - boxW * 0.5f).coerceIn(8f, (size.width - boxW - 8f).coerceAtLeast(8f))
-        val top = (anchor.y - boxH - 8f).coerceAtLeast(52f)
+        val marginX = 8.dp.toPx()
+        val minTop = 52.dp.toPx()
+        val clampedLeft = (anchor.x - boxW * 0.5f).coerceIn(marginX, (size.width - boxW - marginX).coerceAtLeast(marginX))
+        val top = (anchor.y - boxH - 7.dp.toPx()).coerceAtLeast(minTop)
         outTop = top
 
         val bgColorInt = when {
@@ -1204,7 +1211,7 @@ fun DrawScope.drawIsoSpeechBubble(
         }
 
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb((visAlpha * 46).toInt(), 15, 23, 42)
+            color = android.graphics.Color.argb((visAlpha * 54).toInt(), 15, 23, 42)
         }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = bgColorInt
@@ -1212,45 +1219,53 @@ fun DrawScope.drawIsoSpeechBubble(
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.5f
+            strokeWidth = 1.2.dp.toPx()
             color = borderColorInt
             alpha = (visAlpha * 235).toInt()
         }
 
+        val shadowOffY = 2.dp.toPx()
         val rect = android.graphics.RectF(clampedLeft, top, clampedLeft + boxW, top + boxH)
         canvas.nativeCanvas.drawRoundRect(
-            android.graphics.RectF(clampedLeft, top + 3f, clampedLeft + boxW, top + boxH + 3f),
-            15f, 15f, shadowPaint,
+            android.graphics.RectF(clampedLeft, top + shadowOffY, clampedLeft + boxW, top + boxH + shadowOffY),
+            cornerR, cornerR, shadowPaint,
         )
-        canvas.nativeCanvas.drawRoundRect(rect, 15f, 15f, bgPaint)
-        canvas.nativeCanvas.drawRoundRect(rect, 15f, 15f, borderPaint)
+        canvas.nativeCanvas.drawRoundRect(rect, cornerR, cornerR, bgPaint)
+        canvas.nativeCanvas.drawRoundRect(rect, cornerR, cornerR, borderPaint)
 
         // Small speech tail pointing cleanly toward speaker
-        val tailX = anchor.x.coerceIn(clampedLeft + 14f, clampedLeft + boxW - 14f)
+        val tailHalfW = 4.5.dp.toPx()
+        val tailDrop = 6.dp.toPx()
+        val tailX = anchor.x.coerceIn(clampedLeft + 12.dp.toPx(), clampedLeft + boxW - 12.dp.toPx())
         val tail = android.graphics.Path().apply {
-            moveTo(tailX - 5.5f, top + boxH - 1f)
-            lineTo(tailX + 5.5f, top + boxH - 1f)
-            lineTo(tailX, top + boxH + 7.5f)
+            moveTo(tailX - tailHalfW, top + boxH - 1f)
+            lineTo(tailX + tailHalfW, top + boxH - 1f)
+            lineTo(tailX, top + boxH + tailDrop)
             close()
         }
         canvas.nativeCanvas.drawPath(tail, bgPaint)
 
         // Header tag pill + optional speaker name
-        val tagRect = android.graphics.RectF(clampedLeft + 8f, top + 6f, clampedLeft + 8f + tagW, top + 6f + headerH - 2f)
+        val tagRect = android.graphics.RectF(
+            clampedLeft + padH * 0.8f,
+            top + padV,
+            clampedLeft + padH * 0.8f + tagW,
+            top + padV + headerH - 2.dp.toPx(),
+        )
         val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = tagBgColorInt
             alpha = (visAlpha * 255).toInt()
         }
-        canvas.nativeCanvas.drawRoundRect(tagRect, 7f, 7f, tagBg)
-        canvas.nativeCanvas.drawText(tagText, clampedLeft + 14f, top + 6f + (headerH - 2f) * 0.72f, tagPaint)
+        canvas.nativeCanvas.drawRoundRect(tagRect, 5.dp.toPx(), 5.dp.toPx(), tagBg)
+        canvas.nativeCanvas.drawText(tagText, tagRect.left + 5.dp.toPx(), top + padV + (headerH - 2.dp.toPx()) * 0.74f, tagPaint)
         if (!speakerName.isNullOrBlank()) {
-            canvas.nativeCanvas.drawText(speakerName, clampedLeft + 13f + tagW, top + 6f + (headerH - 2f) * 0.72f, namePaint)
+            canvas.nativeCanvas.drawText(speakerName, tagRect.right + 4.dp.toPx(), top + padV + (headerH - 2.dp.toPx()) * 0.74f, namePaint)
         }
 
         // Wrapped message lines
         lines.forEachIndexed { idx, lineText ->
-            val ly = top + 6f + headerH + idx * lineH + txtSize * 0.85f
-            canvas.nativeCanvas.drawText(lineText, clampedLeft + 10f, ly, bodyPaint)
+            val ly = top + padV + headerH + idx * lineH + txtSize * 0.85f
+            canvas.nativeCanvas.drawText(lineText, clampedLeft + padH, ly, bodyPaint)
         }
     }
     return outTop

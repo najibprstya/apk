@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                     onTriggerActivity = { activity -> viewModel.triggerActivity(activity) },
                     onTriggerGossip = { viewModel.triggerGossipBurst() },
                     onToggleNews = { viewModel.toggleNewsPanel() },
+                    onCloseNews = { viewModel.toggleNewsPanel(false) },
                     onRefreshNews = { viewModel.refreshNews() },
                     onBroadcastHeadline = { viewModel.broadcastHeadline(it) },
                     onOpenAbout = { viewModel.setShowAbout(true) },
@@ -159,11 +160,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.reloadSlots()
+        viewModel.refreshNewsIfStale24h()
     }
 
     private fun launchSlot(slot: AccountSlot) {
+        val targetUrl = if (!slot.museAiLinked && slot.url.trimEnd('/').equals("https://muse.ai", ignoreCase = true)) {
+            BaseSlotActivity.MUSE_LOGIN_URL
+        } else {
+            slot.url
+        }
         val intent = Intent(this, slotActivityClass(slot.id)).apply {
-            putExtra(BaseSlotActivity.EXTRA_SLOT_URL, slot.url)
+            putExtra(BaseSlotActivity.EXTRA_SLOT_URL, targetUrl)
             putExtra(BaseSlotActivity.EXTRA_SLOT_NAME, slot.name)
         }
         startActivity(intent)

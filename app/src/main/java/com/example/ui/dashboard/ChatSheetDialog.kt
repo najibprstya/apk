@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -545,7 +546,8 @@ private fun LockedMuseAiGate(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -553,65 +555,73 @@ private fun LockedMuseAiGate(
             shape = RoundedCornerShape(22.dp),
             color = cardBg,
             border = BorderStroke(1.dp, borderCol),
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(AmberBadge.copy(alpha = 0.16f))
-                        .border(1.5.dp, AmberBadge.copy(alpha = 0.55f), CircleShape),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Obrolan terkunci",
-                        tint = AmberBadge,
-                        modifier = Modifier.size(28.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(AmberBadge.copy(alpha = 0.16f))
+                            .border(1.5.dp, AmberBadge.copy(alpha = 0.55f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Obrolan terkunci",
+                            tint = AmberBadge,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${slot.name} Belum Terhubung ke Muse AI",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = textMain,
+                        )
+                        Text(
+                            text = "Login terlebih dahulu di https://muse.ai/ atau hubungkan akun Muse AI Anda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textSub,
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "${slot.name} Belum Terhubung ke Muse AI",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = textMain,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Obrolan karakter ini dikunci. Hubungkan terlebih dahulu ke akun Muse AI Anda agar dapat berbincang bersama di sini.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = textSub,
-                    textAlign = TextAlign.Center,
-                )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 if (!showForm) {
-                    Button(
-                        onClick = { onShowFormChange(true) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-                        modifier = Modifier.fillMaxWidth().testTag("connect_muse_ai_button"),
-                    ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Hubungkan Akun Muse AI", fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onOpenWebView,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, borderCol),
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = textMain)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Buka WebView Slot ${slot.id} untuk Login", color = textMain)
+                        Button(
+                            onClick = onOpenWebView,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                            modifier = Modifier.weight(1f).testTag("open_muse_login_webview_button"),
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Login https://muse.ai/", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onShowFormChange(true) },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, borderCol),
+                            modifier = Modifier.weight(1f).testTag("connect_muse_ai_button"),
+                        ) {
+                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp), tint = textMain)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Hubungkan Akun", color = textMain, fontSize = 12.sp, maxLines = 1)
+                        }
                     }
                 } else {
                     OutlinedTextField(

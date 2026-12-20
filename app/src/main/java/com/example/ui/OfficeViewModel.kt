@@ -55,10 +55,12 @@ data class OfficeUiState(
     val wakingToast: String? = null,
     val headlines: List<NewsHeadline> = emptyList(),
     val isRefreshingNews: Boolean = false,
+    val lastNewsUpdatedAtMs: Long = 0L,
     val activeHeadlineIndex: Int = 0,
     val activeBubbleSlotId: Int? = null,
     val activeBubbles: Map<Int, CharacterBubble> = emptyMap(),
     val newsPanelExpanded: Boolean = false,
+    val newsPopupKey: Long = 0L,
     val editingSlot: AccountSlot? = null,
     val showAboutDialog: Boolean = false,
     val showManageSheet: Boolean = false,
@@ -103,6 +105,20 @@ data class OfficeUiState(
 
     val currentHeadline: NewsHeadline?
         get() = headlines.getOrNull(activeHeadlineIndex % headlines.size.coerceAtLeast(1))
+
+    val newsUpdatedLabel: String
+        get() {
+            if (lastNewsUpdatedAtMs <= 0L) return "Update 24 jam"
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Jakarta")).apply {
+                timeInMillis = lastNewsUpdatedAtMs
+            }
+            return String.format(
+                Locale.US,
+                "Update 24 jam • %02d.%02d WIB",
+                cal.get(Calendar.HOUR_OF_DAY),
+                cal.get(Calendar.MINUTE),
+            )
+        }
 
     fun zoneCount(zone: OfficeZone): Int =
         if (zone == OfficeZone.SEMUA) slots.size else slots.count { it.zone == zone }
@@ -188,12 +204,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     init {
         val loadedSlots = SlotPrefsRepository.loadAll(application)
         val cachedNews = NewsRepository.loadCached(application)
+        val lastNewsMs = NewsRepository.lastUpdatedAtMs(application)
         val loadedChats = ChatPrefsRepository.loadAll(application)
         val (clockText, phase, hf) = currentWibClock()
         _uiState.update {
             it.copy(
                 slots = loadedSlots,
                 headlines = cachedNews,
+                lastNewsUpdatedAtMs = lastNewsMs,
                 chatMessagesBySlot = loadedChats,
                 clockText = clockText,
                 clockPhase = phase,
@@ -202,7 +220,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         startClockTicker()
-        refreshNews()
+        if (cachedNews.isEmpty() || NewsRepository.isCacheStale24h(application)) {
+            refreshNews()
+        }
         startBubbleCycle()
         startPeriodicNewsRefresh()
         startActivityCycle()
@@ -233,8 +253,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private fun startPeriodicNewsRefresh() {
         viewModelScope.launch {
             while (true) {
-                delay(10 * 60_000L)
-                refreshNews()
+                delay(30 * 60_000L)
+                refreshNewsIfStale24h()
             }
         }
     }
@@ -961,8 +981,26 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleNewsPanel(expanded: Boolean? = null) {
-        _uiState.update {
-            it.copy(newsPanelExpanded = expanded ?: !it.newsPanelExpanded)
+        var shouldRefresh = false
+        _uiState.update { state ->
+            val next = expanded ?: !state.newsPanelExpanded
+            if (next && (state.headlines.isEmpty() || NewsRepository.isCacheStale24h(getApplication()))) {
+                shouldRefresh = true
+            }
+            state.copy(
+                newsPanelExpanded = next,
+                newsPopupKey = if (next) state.newsPopupKey + 1L else state.newsPopupKey,
+            )
+        }
+        if (shouldRefresh) {
+            refreshNews()
+        }
+    }
+
+    fun refreshNewsIfStale24h() {
+        val state = _uiState.value
+        if (state.headlines.isEmpty() || NewsRepository.isCacheStale24h(getApplication())) {
+            refreshNews()
         }
     }
 
@@ -984,10 +1022,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingNews = true) }
             val fresh = NewsRepository.refreshFromRss(getApplication())
+            val updatedAt = NewsRepository.lastUpdatedAtMs(getApplication())
             _uiState.update {
                 it.copy(
                     headlines = fresh,
                     isRefreshingNews = false,
+                    lastNewsUpdatedAtMs = updatedAt,
                     activeHeadlineIndex = 0,
                 )
             }

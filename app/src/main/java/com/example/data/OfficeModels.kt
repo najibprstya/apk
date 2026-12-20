@@ -102,6 +102,8 @@ data class NewsHeadline(
     val title: String,
     val source: String,
     val link: String = "",
+    val publishedAtMs: Long = 0L,
+    val publishedLabel: String = "24 jam terakhir",
 )
 
 enum class BubbleKind {
