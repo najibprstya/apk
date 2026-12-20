@@ -26,6 +26,7 @@ import com.example.data.NewsRepository
 import com.example.data.OfficeZone
 import com.example.data.ProxyServerProfile
 import com.example.data.PublicProxyCandidate
+import com.example.data.RegionProfile
 import com.example.data.ResolvedPhase
 import com.example.data.SlotPrefsRepository
 import com.example.data.WeatherMode
@@ -1314,6 +1315,21 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun saveNetworkConfig(config: NetworkProxyConfig) {
+        if (config.proxyEnabled && config.selectedRegion != RegionProfile.DEFAULT) {
+            val validationErr = NetworkProxyRepository.validateHostAndPort(
+                config.activeProxyProfile.cleanHost,
+                config.activeProxyProfile.portText,
+            )
+            if (validationErr != null) {
+                _uiState.update { it.copy(networkToast = validationErr, wakingToast = validationErr) }
+                scheduleToastClear()
+                viewModelScope.launch {
+                    delay(2_800L)
+                    _uiState.update { it.copy(networkToast = null) }
+                }
+                return
+            }
+        }
         val app = getApplication<Application>()
         NetworkProxyRepository.save(app, config)
         val reloaded = NetworkProxyRepository.load(app)
@@ -1350,7 +1366,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun testProxyProfile(profile: ProxyServerProfile) {
-        if (_uiState.value.isTestingProxy || !profile.isValid) return
+        if (_uiState.value.isTestingProxy) return
+        val validationErr = NetworkProxyRepository.validateHostAndPort(profile.cleanHost, profile.portText)
+        if (validationErr != null) {
+            _uiState.update {
+                it.copy(proxyTestResult = IpCheckResult(isSuccess = false, errorMessage = validationErr))
+            }
+            return
+        }
         _uiState.update { it.copy(isTestingProxy = true, proxyTestResult = null) }
         viewModelScope.launch {
             val res = NetworkProxyRepository.checkPublicIp(profile)
@@ -1431,6 +1454,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             timeZone = node.verifiedTimeZone.ifBlank { targetRegion.defaultTimeZoneId },
             isp = node.isp,
             latencyMs = node.latencyMs,
+            jitterMs = node.jitterMs,
             usedProxy = true,
             museReachable = node.museVerified,
             googleReachable = node.museVerified,

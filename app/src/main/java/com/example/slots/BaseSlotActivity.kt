@@ -3,16 +3,19 @@ package com.example.slots
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.Message
+import android.provider.MediaStore
+import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
@@ -116,7 +119,6 @@ import kotlinx.coroutines.withContext
 
 abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var webView: WebView? = null
-    private var popupWebView by mutableStateOf<WebView?>(null)
     private var localProxyRelay: LocalProxyRelay? = null
     private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingPermRequest: PermissionRequest? = null
@@ -136,6 +138,17 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var isFailoverScanning by mutableStateOf(false)
     private var failoverAttempts = 0
     private val triedNodeKeys = mutableSetOf<String>()
+    private var downloadSeq = 0
+    @Volatile
+    private var activeDownloadId = 0
+    @Volatile
+    private var pendingDownloadUrl: String? = null
+    @Volatile
+    private var pendingDownloadFileName: String? = null
+    @Volatile
+    private var pendingDownloadMime: String? = null
+    @Volatile
+    private var pendingDownloadUserAgent: String? = null
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -214,11 +227,6 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    val popup = popupWebView
-                    if (popup != null) {
-                        if (popup.canGoBack()) popup.goBack() else dismissPopupWebView()
-                        return
-                    }
                     val wv = webView
                     if (wv != null && wv.canGoBack()) {
                         wv.goBack()
@@ -603,13 +611,17 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 allowContentAccess = true
                                                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                                 cacheMode = WebSettings.LOAD_DEFAULT
-                                                setSupportMultipleWindows(true)
+                                                setSupportZoom(true)
+                                                builtInZoomControls = true
+                                                displayZoomControls = false
+                                                setSupportMultipleWindows(false)
                                                 javaScriptCanOpenWindowsAutomatically = true
                                                 userAgentString = userAgentString
                                                     ?.replace("; wv)", ")")
                                                     ?.replace("; wv", "")
                                                     ?: userAgentString
                                             }
+                                            addJavascriptInterface(MusengBlobBridge(), "musengBlobBridge")
                                             val tzScript = NetworkProxyRepository.buildTimeZoneLockScript(networkConfig)
                                             if (tzScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                                 runCatching {
@@ -624,10 +636,17 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     realm: String?,
                                                 ) {
                                                     val profile = networkConfig.activeProxyProfile
-                                                    if (networkConfig.isProxyActive && profile.username.isNotBlank() && handler != null) {
+                                                    val cleanHostArg = host?.substringBefore(':').orEmpty()
+                                                    val isOriginSite = cleanHostArg.contains("muse.ai", ignoreCase = true) ||
+                                                        cleanHostArg.contains("google.", ignoreCase = true)
+                                                    val hostMatches = profile.isProxyHost(host) ||
+                                                        profile.isProxyHost(cleanHostArg) ||
+                                                        host.isNullOrBlank() ||
+                                                        !isOriginSite
+                                                    if (networkConfig.isProxyActive && profile.hasAuth && hostMatches && handler != null) {
                                                         handler.proceed(profile.username.trim(), profile.password)
                                                     } else {
-                                                        super.onReceivedHttpAuthRequest(view, handler, host, realm)
+                                                        handler?.cancel()
                                                     }
                                                 }
 
@@ -644,11 +663,16 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                     }
                                                 }
 
+                                                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                                    injectBlobCapture(view)
+                                                }
+
                                                 override fun onPageFinished(view: WebView?, url: String?) {
                                                     isPageLoading = false
                                                     if (!url.isNullOrBlank()) currentUrl = url
                                                     failoverAttempts = 0
                                                     CookieManager.getInstance().flush()
+                                                    injectBlobCapture(view)
                                                     if (tzScript.isNotEmpty()) {
                                                         view?.evaluateJavascript(tzScript, null)
                                                     }
@@ -697,7 +721,8 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                                 errDesc.contains("TUNNEL", true) ||
                                                                 errDesc.contains("INTERNET_DISCONNECTED", true) ||
                                                                 errDesc.contains("EMPTY_RESPONSE", true) ||
-                                                                error?.errorCode in listOf(-2, -6, -7, -8, -11, -15))
+                                                                errDesc.contains("502", true) ||
+                                                                error?.errorCode in listOf(-2, -6, -7, -8, -11, -15, -111))
                                                         if (isProxyLikeError &&
                                                             networkConfig.isAutoProxyActive &&
                                                             networkConfig.autoFailoverEnabled &&
@@ -711,9 +736,13 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                             )
                                                         } else {
                                                             isPageLoading = false
-                                                            loadErrorMsg = errDesc
-                                                                .takeIf { it.isNotBlank() }
-                                                                ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
+                                                            val activeProf = networkConfig.activeProxyProfile
+                                                            loadErrorMsg = if (isProxyLikeError && activeProf.isValid) {
+                                                                "Tunnel proxy ${activeProf.cleanHost}:${activeProf.port} gagal ($errDesc). Server/sesi proxy mungkin habis atau offline. Ketuk 'Cari Server Baru' atau 'Matikan Proxy'."
+                                                            } else {
+                                                                errDesc.takeIf { it.isNotBlank() }
+                                                                    ?: "Tidak dapat memuat halaman (${error?.errorCode ?: -1})"
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -746,21 +775,6 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                                     loadProgress = newProgress
                                                     if (newProgress >= 90) isPageLoading = false
-                                                }
-
-                                                override fun onCreateWindow(
-                                                    view: WebView?,
-                                                    isDialog: Boolean,
-                                                    isUserGesture: Boolean,
-                                                    resultMsg: Message?,
-                                                ): Boolean {
-                                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                                                    val popup = createPopupWebView(tzScript)
-                                                    dismissPopupWebView()
-                                                    popupWebView = popup
-                                                    transport.webView = popup
-                                                    resultMsg.sendToTarget()
-                                                    return true
                                                 }
 
                                                 override fun onShowFileChooser(
@@ -802,25 +816,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 }
                                             }
                                             setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-                                                runCatching {
-                                                    val req = DownloadManager.Request(Uri.parse(url))
-                                                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                                                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                                                    req.addRequestHeader("User-Agent", userAgent)
-                                                    CookieManager.getInstance().getCookie(url)?.let { ck ->
-                                                        req.addRequestHeader("Cookie", ck)
-                                                    }
-                                                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                                    val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                                                    dm.enqueue(req)
-                                                    Toast.makeText(this@BaseSlotActivity, "Mengunduh $fileName", Toast.LENGTH_SHORT).show()
-                                                }.onFailure { err ->
-                                                    Toast.makeText(
-                                                        this@BaseSlotActivity,
-                                                        "Unduhan gagal: ${err.message}",
-                                                        Toast.LENGTH_LONG,
-                                                    ).show()
-                                                }
+                                                startProxyAwareDownload(url, userAgent, contentDisposition, mimeType)
                                             }
                                             val startLoading: () -> Unit = {
                                                 if (savedInstanceState != null) {
@@ -842,56 +838,6 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                         }
                                     },
                                 )
-
-                                popupWebView?.let { activePopup ->
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = Color.White,
-                                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                        shadowElevation = 6.dp,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(8.dp),
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(Color(0xFFF8FAFC))
-                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                            ) {
-                                                Text(
-                                                    text = "Autentikasi / Login Akun",
-                                                    style = MaterialTheme.typography.labelLarge.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 12.sp,
-                                                    ),
-                                                    color = Color(0xFF0F172A),
-                                                )
-                                                IconButton(
-                                                    onClick = { dismissPopupWebView() },
-                                                    modifier = Modifier.testTag("close_oauth_popup_button"),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Close,
-                                                        contentDescription = "Tutup jendela login",
-                                                        tint = Color(0xFF334155),
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
-                                            }
-                                            HorizontalDivider(color = Color(0xFFE2E8F0))
-                                            AndroidView(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .fillMaxWidth(),
-                                                factory = { activePopup },
-                                            )
-                                        }
-                                    }
-                                }
 
                                 if ((isPageLoading && loadProgress < 80 && loadErrorMsg == null) || isFailoverScanning) {
                                     Surface(
@@ -988,7 +934,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                         shape = RoundedCornerShape(12.dp),
                                                         modifier = Modifier.testTag("slot_switch_proxy_node_button"),
                                                     ) {
-                                                        Text("Ganti Server Proxy", fontSize = 11.5.sp)
+                                                        Text("Cari Server Baru", fontSize = 11.5.sp)
                                                     }
                                                     OutlinedButton(
                                                         onClick = {
@@ -1094,82 +1040,228 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         webView?.onResume()
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun createPopupWebView(tzScript: String): WebView {
-        return WebView(this).apply {
-            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            setBackgroundColor(android.graphics.Color.WHITE)
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                useWideViewPort = true
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                setSupportMultipleWindows(false)
-                javaScriptCanOpenWindowsAutomatically = true
-                userAgentString = userAgentString
-                    ?.replace("; wv)", ")")
-                    ?.replace("; wv", "")
-                    ?: userAgentString
-            }
-            if (tzScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                runCatching {
-                    WebViewCompat.addDocumentStartJavaScript(this, tzScript, setOf("*"))
-                }
-            }
-            webViewClient = object : WebViewClient() {
-                override fun onReceivedHttpAuthRequest(
-                    view: WebView?,
-                    handler: HttpAuthHandler?,
-                    host: String?,
-                    realm: String?,
-                ) {
-                    val profile = networkConfig.activeProxyProfile
-                    if (networkConfig.isProxyActive && profile.username.isNotBlank() && handler != null) {
-                        handler.proceed(profile.username.trim(), profile.password)
-                    } else {
-                        super.onReceivedHttpAuthRequest(view, handler, host, realm)
-                    }
-                }
+    private fun injectBlobCapture(view: WebView?) {
+        val wv = view ?: return
+        val current = wv.url
+        if (current.isNullOrBlank() || current.startsWith("about:")) return
+        runCatching { wv.evaluateJavascript(BLOB_CAPTURE_JS, null) }
+    }
 
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    CookieManager.getInstance().flush()
-                    if (tzScript.isNotEmpty()) {
-                        view?.evaluateJavascript(tzScript, null)
-                    }
-                }
+    private fun startProxyAwareDownload(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+    ) {
+        val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            .ifBlank { "muse-${System.currentTimeMillis()}.mp4" }
+        val seq = ++downloadSeq
+        activeDownloadId = seq
+        pendingDownloadUrl = url
+        pendingDownloadFileName = fileName
+        pendingDownloadMime = mimeType
+        pendingDownloadUserAgent = userAgent ?: webView?.settings?.userAgentString
 
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val uri = request?.url ?: return false
-                    val scheme = uri.scheme?.lowercase().orEmpty()
-                    if (scheme == "http" || scheme == "https") return false
-                    return runCatching {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        true
-                    }.getOrDefault(true)
-                }
+        val isBlob = url.startsWith("blob:", ignoreCase = true)
+        val wv = webView
+        if (wv != null && (isBlob || networkConfig.isProxyActive)) {
+            Toast.makeText(this, "Mengunduh $fileName...", Toast.LENGTH_SHORT).show()
+            val quotedUrl = org.json.JSONObject.quote(url)
+            val quotedName = org.json.JSONObject.quote(fileName)
+            val js = """
+                (function(){
+                  var u = $quotedUrl;
+                  var fn = $quotedName;
+                  var id = $seq;
+                  function readBlob(b){
+                    var fr = new FileReader();
+                    fr.onload = function(){ window.musengBlobBridge.onBlobResult(id, fr.result, fn); };
+                    fr.onerror = function(){ window.musengBlobBridge.onBlobError(id, 'baca file gagal'); };
+                    fr.readAsDataURL(b);
+                  }
+                  try {
+                    var cap = window.__musengBlobs && window.__musengBlobs[u];
+                    if (cap && cap.blob) { readBlob(cap.blob); return; }
+                  } catch(e) {}
+                  fetch(u, { credentials: 'include' })
+                    .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+                    .then(readBlob)
+                    .catch(function(e){ window.musengBlobBridge.onBlobError(id, '' + e); });
+                })();
+            """.trimIndent()
+            runCatching { wv.evaluateJavascript(js, null) }
+                .onFailure { onBlobDownloadFallback(seq, url, fileName, mimeType, "JS gagal") }
+        } else {
+            enqueueDirectDownloadManager(url, userAgent, fileName, mimeType)
+        }
+    }
+
+    private fun onBlobDownloadFallback(
+        seq: Int,
+        url: String?,
+        fileName: String,
+        mimeType: String?,
+        reason: String,
+    ) {
+        if (seq != activeDownloadId) return
+        activeDownloadId = 0
+        if (url != null && (url.startsWith("http://", true) || url.startsWith("https://", true))) {
+            if (networkConfig.isProxyActive) {
+                downloadViaProxyConnection(url, fileName, mimeType)
+            } else {
+                enqueueDirectDownloadManager(url, pendingDownloadUserAgent, fileName, mimeType)
             }
-            webChromeClient = object : WebChromeClient() {
-                override fun onCloseWindow(window: WebView?) {
-                    dismissPopupWebView()
-                }
+        } else {
+            runOnUiThread {
+                Toast.makeText(this, "Unduhan gagal: $reason", Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    private fun dismissPopupWebView() {
-        val existing = popupWebView ?: return
-        popupWebView = null
+    private fun downloadViaProxyConnection(urlStr: String, fileName: String, mimeType: String?) {
+        val cfg = networkConfig
+        val profile = cfg.activeProxyProfile
+        val ua = pendingDownloadUserAgent
+        lifecycleScope.launch(Dispatchers.IO) {
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                val url = java.net.URL(urlStr)
+                conn = if (cfg.isProxyActive && profile.isValid && profile.protocol == ProxyProtocol.HTTP) {
+                    val proxy = java.net.Proxy(
+                        java.net.Proxy.Type.HTTP,
+                        java.net.InetSocketAddress(profile.cleanHost, profile.port ?: 8080),
+                    )
+                    (url.openConnection(proxy) as java.net.HttpURLConnection).apply {
+                        if (profile.hasAuth) {
+                            setRequestProperty("Proxy-Authorization", profile.authHeaderValue())
+                        }
+                    }
+                } else {
+                    url.openConnection() as java.net.HttpURLConnection
+                }
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 25_000
+                conn.readTimeout = 90_000
+                if (!ua.isNullOrBlank()) conn.setRequestProperty("User-Agent", ua)
+                CookieManager.getInstance().getCookie(urlStr)?.takeIf { it.isNotBlank() }?.let {
+                    conn.setRequestProperty("Cookie", it)
+                }
+                conn.connect()
+                val code = conn.responseCode
+                if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                val resolvedMime = conn.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: mimeType ?: "video/mp4"
+                conn.inputStream.use { input ->
+                    saveStreamToDownloads(input, fileName, resolvedMime)
+                }
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@BaseSlotActivity, "Tersimpan di Downloads/Museng/$fileName", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    enqueueDirectDownloadManager(urlStr, ua, fileName, mimeType)
+                }
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+        }
+    }
+
+    private fun enqueueDirectDownloadManager(
+        url: String,
+        userAgent: String?,
+        fileName: String,
+        mimeType: String?,
+    ) {
         runCatching {
-            CookieManager.getInstance().flush()
-            existing.stopLoading()
-            existing.destroy()
+            val req = DownloadManager.Request(Uri.parse(url))
+            if (!mimeType.isNullOrBlank()) req.setMimeType(mimeType)
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Museng/$fileName")
+            if (!userAgent.isNullOrBlank()) req.addRequestHeader("User-Agent", userAgent)
+            CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { ck ->
+                req.addRequestHeader("Cookie", ck)
+            }
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(req)
+            Toast.makeText(this, "Mengunduh $fileName", Toast.LENGTH_SHORT).show()
+        }.onFailure { err ->
+            Toast.makeText(this, "Unduhan gagal: ${err.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun saveStreamToDownloads(input: java.io.InputStream, fileName: String, mimeType: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Museng")
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert gagal")
+            try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    input.copyTo(out)
+                } ?: throw IllegalStateException("Gagal menulis file")
+            } catch (e: Exception) {
+                runCatching { contentResolver.delete(uri, null, null) }
+                throw e
+            }
+        } else {
+            val dir = java.io.File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "Museng",
+            )
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw IllegalStateException("Gagal membuat folder Downloads/Museng")
+            }
+            val outFile = java.io.File(dir, fileName)
+            outFile.outputStream().use { out ->
+                input.copyTo(out)
+            }
+        }
+    }
+
+    private inner class MusengBlobBridge {
+        @JavascriptInterface
+        fun onBlobResult(seq: Int, dataUrl: String?, suggestedName: String?) {
+            if (seq != activeDownloadId) return
+            val url = pendingDownloadUrl
+            val fallbackName = pendingDownloadFileName ?: "muse-${System.currentTimeMillis()}.mp4"
+            val name = suggestedName?.takeIf { it.isNotBlank() } ?: fallbackName
+            if (dataUrl.isNullOrBlank() || !dataUrl.contains(",")) {
+                onBlobDownloadFallback(seq, url, name, pendingDownloadMime, "Data unduhan kosong")
+                return
+            }
+            activeDownloadId = 0
+            val header = dataUrl.substringBefore(',')
+            val b64 = dataUrl.substringAfter(',')
+            val mime = if (header.startsWith("data:") && header.contains(";")) {
+                header.substring(5, header.indexOf(';')).ifBlank { pendingDownloadMime ?: "video/mp4" }
+            } else {
+                pendingDownloadMime ?: "video/mp4"
+            }
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    saveStreamToDownloads(bytes.inputStream(), name, mime)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            this@BaseSlotActivity,
+                            "Tersimpan di Downloads/Museng/$name",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                } catch (e: Exception) {
+                    onBlobDownloadFallback(seq, url, name, mime, e.message ?: "Gagal menyimpan")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onBlobError(seq: Int, reason: String?) {
+            val name = pendingDownloadFileName ?: "muse-${System.currentTimeMillis()}.mp4"
+            onBlobDownloadFallback(seq, pendingDownloadUrl, name, pendingDownloadMime, reason ?: "Gagal membaca file")
         }
     }
 
@@ -1249,7 +1341,13 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             onReady()
             return
         }
-        val executor = java.util.concurrent.Executor { runnable -> runOnUiThread(runnable) }
+        val executor = java.util.concurrent.Executor { runnable ->
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                runnable.run()
+            } else {
+                runOnUiThread(runnable)
+            }
+        }
         val profile = config.activeProxyProfile
         val oldRelay = localProxyRelay
         localProxyRelay = null
@@ -1266,7 +1364,9 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             return
         }
 
-        val needsLocalRelay = profile.protocol == ProxyProtocol.SOCKS5 || profile.username.isNotBlank()
+        // Only SOCKS5 needs the local loopback relay; HTTP/HTTPS (with or without auth)
+        // is handled natively by Chromium ProxyController + WebViewClient.onReceivedHttpAuthRequest.
+        val needsLocalRelay = profile.protocol == ProxyProtocol.SOCKS5
         if (needsLocalRelay) {
             lifecycleScope.launch {
                 val relay = withContext(Dispatchers.IO) {
@@ -1311,10 +1411,13 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        dismissPopupWebView()
+        activeDownloadId = 0
         localProxyRelay?.stop()
         localProxyRelay = null
-        webView?.destroy()
+        webView?.let {
+            runCatching { it.removeJavascriptInterface("musengBlobBridge") }
+            it.destroy()
+        }
         webView = null
         super.onDestroy()
     }
@@ -1360,6 +1463,9 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         const val EXTRA_INITIAL_PROMPT = "initial_prompt"
         const val EXTRA_SWITCH_TO_SLOT_ID = "switch_to_slot_id"
         const val MUSE_HOME_URL = "https://muse.ai/"
+
+        private const val BLOB_CAPTURE_JS =
+            "(function(){try{if(window.__musengBlobCaptureInstalled){return;}window.__musengBlobCaptureInstalled=true;window.__musengBlobs={};var _create=URL.createObjectURL.bind(URL);var _revoke=URL.revokeObjectURL.bind(URL);URL.createObjectURL=function(b){try{var u=_create(b);window.__musengBlobs[u]={blob:b,at:Date.now()};return u;}catch(e){return _create(b);}};URL.revokeObjectURL=function(u){try{_revoke(u);}catch(e){}};setInterval(function(){var n=Date.now();for(var k in window.__musengBlobs){if(n-window.__musengBlobs[k].at>1800000){delete window.__musengBlobs[k];}}},600000);}catch(e){}})();"
 
         fun normalizeMuseUrl(url: String): String {
             val trimmed = url.trim()

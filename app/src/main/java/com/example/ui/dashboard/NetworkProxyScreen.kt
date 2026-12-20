@@ -325,7 +325,7 @@ fun NetworkProxyScreen(
                                     if (config.isProxyActive) {
                                         onDisconnectProxy()
                                     } else {
-                                        onAutoConnect(if (config.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US")
+                                        onAutoConnect("SG")
                                     }
                                 },
                             )
@@ -354,6 +354,7 @@ fun NetworkProxyScreen(
                                 textPrimary = textPrimary,
                                 textMuted = textMuted,
                                 isNight = isNight,
+                                isProxyActive = config.isProxyActive,
                                 isAutoProxyActive = config.isAutoProxyActive && config.isProxyActive,
                                 activeNodeLabel = config.lastAutoNodeLabel,
                                 activeRegionCode = config.selectedRegion.badgeCode,
@@ -430,7 +431,7 @@ fun NetworkProxyScreen(
                                 if (config.isProxyActive) {
                                     onDisconnectProxy()
                                 } else {
-                                    onAutoConnect(if (config.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US")
+                                    onAutoConnect("SG")
                                 }
                             },
                         )
@@ -440,6 +441,7 @@ fun NetworkProxyScreen(
                             textPrimary = textPrimary,
                             textMuted = textMuted,
                             isNight = isNight,
+                            isProxyActive = config.isProxyActive,
                             isAutoProxyActive = config.isAutoProxyActive && config.isProxyActive,
                             activeNodeLabel = config.lastAutoNodeLabel,
                             activeRegionCode = config.selectedRegion.badgeCode,
@@ -645,6 +647,11 @@ private fun IdentityCheckCard(
                             modifier = Modifier.weight(1f),
                         )
                         if (ipResult?.isSuccess == true && ipResult.latencyMs > 0L) {
+                            val pingColor = when {
+                                ipResult.latencyMs <= 160L -> EmeraldOnline
+                                ipResult.latencyMs <= 420L -> Color(0xFFD97706)
+                                else -> Color(0xFFDC2626)
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -652,13 +659,13 @@ private fun IdentityCheckCard(
                                 Icon(
                                     imageVector = Icons.Rounded.Speed,
                                     contentDescription = null,
-                                    tint = EmeraldOnline,
+                                    tint = pingColor,
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Text(
                                     text = "${ipResult.latencyMs} ms",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = EmeraldOnline,
+                                    color = pingColor,
                                 )
                             }
                         }
@@ -679,6 +686,26 @@ private fun IdentityCheckCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (ipResult.latencyMs > 0L) {
+                            val qualityLabel = when {
+                                ipResult.latencyMs <= 160L && ipResult.jitterMs <= 90L -> "Cepat & Stabil"
+                                ipResult.latencyMs <= 420L && ipResult.jitterMs <= 160L -> "Stabil (Wajar jarak server)"
+                                else -> "Ping Tinggi / Padat"
+                            }
+                            val metricsDetail = listOfNotNull(
+                                "Tunnel: ${ipResult.latencyMs} ms",
+                                ipResult.jitterMs.takeIf { it > 0L }?.let { "Jitter ±${it} ms" },
+                                ipResult.handshakeMs.takeIf { it > 0L }?.let { "Handshake ${it} ms" },
+                                qualityLabel,
+                            ).joinToString(" • ")
+                            Text(
+                                text = metricsDetail,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                color = textMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         val routeText = when {
                             ipResult.museReachable && ipResult.googleReachable -> "Muse AI & Google Login siap diakses"
                             ipResult.museReachable -> "Muse AI bisa diakses"
@@ -766,17 +793,29 @@ private fun IdentityCheckCard(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("quick_builtin_proxy_button"),
+                        .testTag("quick_auto_sg_button"),
                 ) {
-                    Icon(
-                        imageVector = if (isProxyActive) Icons.Rounded.PowerSettingsNew else Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = if (isProxyActive) Color(0xFFDC2626) else EmeraldOnline,
-                        modifier = Modifier.size(15.dp),
-                    )
+                    if (isScanning && !isProxyActive) {
+                        CircularProgressIndicator(
+                            color = EmeraldOnline,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isProxyActive) Icons.Rounded.PowerSettingsNew else Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (isProxyActive) Color(0xFFDC2626) else EmeraldOnline,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isProxyActive) "Matikan Proxy" else "Auto Konek",
+                        text = when {
+                            isProxyActive -> "Matikan Proxy"
+                            isScanning -> "Scanning..."
+                            else -> "Auto SG"
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isProxyActive) Color(0xFFDC2626) else EmeraldOnline,
@@ -1040,6 +1079,7 @@ private fun AutoProxyCard(
     textPrimary: Color,
     textMuted: Color,
     isNight: Boolean,
+    isProxyActive: Boolean,
     isAutoProxyActive: Boolean,
     activeNodeLabel: String,
     activeRegionCode: String,
@@ -1058,8 +1098,8 @@ private fun AutoProxyCard(
         shape = RoundedCornerShape(20.dp),
         color = cardBg,
         border = BorderStroke(
-            width = if (isAutoProxyActive) 1.5.dp else 1.dp,
-            color = if (isAutoProxyActive) EmeraldOnline.copy(alpha = 0.65f) else cardBorder,
+            width = if (isProxyActive) 1.5.dp else 1.dp,
+            color = if (isProxyActive) EmeraldOnline.copy(alpha = 0.65f) else cardBorder,
         ),
         shadowElevation = 4.dp,
         modifier = Modifier.fillMaxWidth(),
@@ -1095,26 +1135,26 @@ private fun AutoProxyCard(
                     }
                     Column {
                         Text(
-                            text = "Auto Proxy SG / US (Otomatis)",
+                            text = "Auto Scan Proxy SG & Amerika",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (isAutoProxyActive) {
-                                "Aktif • $activeRegionCode • ${activeNodeLabel.ifBlank { "Node aktif" }}"
+                            text = if (isProxyActive) {
+                                "Aktif • $activeRegionCode • ${activeNodeLabel.ifBlank { "Proxy manual" }}"
                             } else {
-                                "Tanpa aplikasi VPN pihak ketiga • 1 ketuk cari & konek"
+                                "1 ketuk scan otomatis node SG / US tercepat untuk Muse AI"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.8.sp),
-                            color = if (isAutoProxyActive) EmeraldOnline else textMuted,
+                            color = if (isProxyActive) EmeraldOnline else textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                if (isAutoProxyActive) {
+                if (isProxyActive) {
                     OutlinedButton(
                         onClick = onDisconnect,
                         shape = RoundedCornerShape(10.dp),
@@ -1133,7 +1173,7 @@ private fun AutoProxyCard(
                 }
             }
 
-            // 1-Tap Auto Connect Buttons: Singapura & Amerika
+            // Primary 1-Tap Auto Scan Buttons: Singapura & Amerika
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1157,11 +1197,18 @@ private fun AutoProxyCard(
                         Icon(
                             imageVector = Icons.Rounded.Public,
                             contentDescription = null,
+                            tint = Color.White,
                             modifier = Modifier.size(15.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Auto Singapura", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        "Scan SG",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
                 }
 
                 Button(
@@ -1183,11 +1230,18 @@ private fun AutoProxyCard(
                         Icon(
                             imageVector = Icons.Rounded.Public,
                             contentDescription = null,
+                            tint = Color.White,
                             modifier = Modifier.size(15.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Auto Amerika", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        "Scan Amerika",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
                 }
             }
 
@@ -1296,7 +1350,8 @@ private fun AutoProxyCard(
                                 Text(
                                     text = listOfNotNull(
                                         node.verifiedCity.takeIf { it.isNotBlank() },
-                                        node.verifiedTimeZone.takeIf { it.isNotBlank() },
+                                        node.jitterMs.takeIf { it > 0L }?.let { "±${it}ms" },
+                                        node.uptimePct.takeIf { it > 0 }?.let { "Uptime ${it}%" },
                                         node.source,
                                     ).joinToString(" • "),
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
@@ -1305,13 +1360,19 @@ private fun AutoProxyCard(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            val nodePingColor = when {
+                                isCurrent -> EmeraldOnline
+                                node.latencyMs <= 160L -> EmeraldOnline
+                                node.latencyMs <= 420L -> IndigoPrimary
+                                else -> Color(0xFFD97706)
+                            }
                             Text(
                                 text = if (isCurrent) "Dipakai" else "${node.latencyMs}ms",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 9.5.sp,
                                 ),
-                                color = if (isCurrent) EmeraldOnline else IndigoPrimary,
+                                color = nodePingColor,
                             )
                         }
                     }
@@ -1358,7 +1419,7 @@ private fun AutoProxyCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "Catatan: server otomatis berasal dari direktori proxy publik gratis (bisa melambat/mati sewaktu-waktu & kurang ideal untuk akun sensitif). Untuk stabilitas maksimal, isi proxy pribadi di bawah.",
+                    text = "Tips Stabil SG/US: Pilih Singapura (SG) untuk ping terendah (~30–120 ms); server Amerika (US) wajar di ~200–350 ms karena jarak antar benua. Node Auto Scan berasal dari daftar publik gratis (dipakai ramai-ramai sehingga bisa melambat); agar anti-putus & stabil 24 jam, isi proxy pribadi HTTP/SOCKS5 SG di bawah.",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.3.sp),
                     color = textMuted,
                 )
@@ -1621,7 +1682,7 @@ private fun ProxyConfigCard(
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
-                    text = "Demi keamanan cookie login Muse AI, aplikasi tidak menanam proxy publik gratis. Masukkan proxy pribadi SG/US (HTTP disarankan) atau pakai VPN HP.",
+                    text = "Isi Host, Port, serta Username & Password (jika ada) untuk memakai proxy pribadi HTTP / SOCKS5 SG atau US. Semua WebView :acc1–:acc10 langsung melewati proxy yang aktif.",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.8.sp),
                     color = textMuted,
                 )
