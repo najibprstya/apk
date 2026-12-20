@@ -94,10 +94,12 @@ data class OfficeUiState(
 
     val isNight: Boolean get() = effectivePhase.isDark
 
-    fun isSlotSleeping(slotId: Int): Boolean = isNight && slotId !in awakeSlotIds
+    fun isSlotSleeping(slotId: Int): Boolean =
+        (isNight && slotId !in awakeSlotIds) ||
+            (!isNight && characterActivities[slotId] == CharacterActivity.NAPPING)
 
     val sleepingCount: Int
-        get() = if (!isNight) 0 else slots.count { it.id !in awakeSlotIds }
+        get() = slots.count { isSlotSleeping(it.id) }
 
     val currentHeadline: NewsHeadline?
         get() = headlines.getOrNull(activeHeadlineIndex % headlines.size.coerceAtLeast(1))
@@ -272,6 +274,44 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             var headlineIdx = state.activeHeadlineIndex
             var latestSlotId = state.activeBubbleSlotId
 
+            // Pair up any actively CHATTING characters for realistic 2-way face-to-face gossip!
+            val chatPartners = awake.filter { state.characterActivities[it.id] == CharacterActivity.CHATTING }
+            if (!initialSeed && chatPartners.size >= 2 && chatterTick % 3 == 0) {
+                val pA = chatPartners[(chatterTick / 3 * 2) % chatPartners.size]
+                val pB = chatPartners[((chatterTick / 3 * 2) + 1) % chatPartners.size]
+                if (pA.id != pB.id) {
+                    val bubbleA = buildBubbleFor(pA, state, headlineIdx, now)
+                    val replyLine = if (bubbleA.kind == BubbleKind.GOSSIP) {
+                        replyLines[(chatterTick + pB.id) % replyLines.size]
+                    } else {
+                        listOf(
+                            "Iya nih setuju banget sama kamu!",
+                            "Seriusan? Baru denger aku!",
+                            "Haha iya bener, lanjut cerita!",
+                            "Waduh rame dong kalau gitu!",
+                        )[(chatterTick + pB.id) % 4]
+                    }
+                    kept[pA.id] = bubbleA
+                    kept[pB.id] = CharacterBubble(
+                        slotId = pB.id,
+                        text = replyLine,
+                        tag = "SAHUT",
+                        kind = BubbleKind.REPLY,
+                        shownAtMs = now + 380L,
+                        durationMs = 5_800L,
+                    )
+                    if (bubbleA.kind == BubbleKind.GOSSIP && state.headlines.isNotEmpty()) {
+                        headlineIdx = (headlineIdx + 1) % state.headlines.size
+                    }
+                    chatterTick++
+                    return@update state.copy(
+                        activeBubbles = kept,
+                        activeBubbleSlotId = pB.id,
+                        activeHeadlineIndex = headlineIdx,
+                    )
+                }
+            }
+
             repeat(toAddCount) {
                 val maxActive = if (awake.size >= 3) 3 else awake.size
                 if (kept.size >= maxActive) {
@@ -316,6 +356,21 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         headlineIdx: Int,
         now: Long,
     ): CharacterBubble {
+        if (state.characterActivities[slot.id] == CharacterActivity.TOILET) {
+            val bathLine = if (chatterTick % 2 == 0) {
+                "Bentar ya, lagi di kamar mandi!"
+            } else {
+                "Cuci tangan dulu biar tetap higienis!"
+            }
+            return CharacterBubble(
+                slotId = slot.id,
+                text = bathLine,
+                tag = "TOILET",
+                kind = BubbleKind.OFFICE,
+                shownAtMs = now,
+                durationMs = 4_800L,
+            )
+        }
         val hasNews = state.headlines.isNotEmpty()
         val roll = chatterTick % 5
 
@@ -529,18 +584,23 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             val updatedBubbles = state.activeBubbles.toMutableMap()
             updatedBubbles[slot.id] = CharacterBubble(
                 slotId = slot.id,
-                text = "Hoam... ada berita apa nih?",
+                text = "Hoam... udah seger lagi, ada kerjaan apa nih?",
                 tag = "BANGUN",
                 kind = BubbleKind.OFFICE,
                 shownAtMs = now,
                 durationMs = 5_500L,
             )
+            val updatedActivities = state.characterActivities.toMutableMap()
+            if (updatedActivities[slot.id] == CharacterActivity.NAPPING) {
+                updatedActivities[slot.id] = CharacterActivity.WALKING
+            }
             state.copy(
                 awakeSlotIds = state.awakeSlotIds + slot.id,
+                characterActivities = updatedActivities,
                 selectedSlotId = slot.id,
                 activeBubbles = updatedBubbles,
                 activeBubbleSlotId = slot.id,
-                wakingToast = "${slot.name} sudah bangun! Ketuk lagi untuk membuka akun.",
+                wakingToast = "${slot.name} sudah bangun! Ketuk lagi untuk membuka obrolan Muse AI.",
             )
         }
         scheduleToastClear()
@@ -548,11 +608,20 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun sleepSlot(slot: AccountSlot) {
         _uiState.update { state ->
+            val updatedActivities = state.characterActivities.toMutableMap()
+            if (!state.isNight) {
+                updatedActivities[slot.id] = CharacterActivity.NAPPING
+            }
             state.copy(
                 awakeSlotIds = state.awakeSlotIds - slot.id,
+                characterActivities = updatedActivities,
                 activeBubbles = state.activeBubbles - slot.id,
                 activeBubbleSlotId = if (state.activeBubbleSlotId == slot.id) null else state.activeBubbleSlotId,
-                wakingToast = "${slot.name} kembali tidur di Ruang Istirahat.",
+                wakingToast = if (state.isNight) {
+                    "${slot.name} kembali tidur di Ruang Istirahat."
+                } else {
+                    "${slot.name} pergi tidur siang di Ruang Istirahat."
+                },
             )
         }
         scheduleToastClear()
@@ -560,8 +629,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun wakeAllSlots() {
         _uiState.update { state ->
+            val wokenActivities = state.characterActivities.mapValues { (_, act) ->
+                if (act == CharacterActivity.NAPPING) CharacterActivity.WALKING else act
+            }
             state.copy(
                 awakeSlotIds = state.slots.map { it.id }.toSet(),
+                characterActivities = wokenActivities,
                 wakingToast = "Semua karakter sudah dibangunkan!",
             )
         }
@@ -571,11 +644,21 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun sleepAllSlots() {
         _uiState.update { state ->
+            val sleepingActivities = if (!state.isNight) {
+                state.slots.associate { it.id to CharacterActivity.NAPPING }
+            } else {
+                state.characterActivities
+            }
             state.copy(
                 awakeSlotIds = emptySet(),
+                characterActivities = sleepingActivities,
                 activeBubbles = emptyMap(),
                 activeBubbleSlotId = null,
-                wakingToast = "Semua karakter tidur di Ruang Istirahat.",
+                wakingToast = if (state.isNight) {
+                    "Semua karakter tidur di Ruang Istirahat."
+                } else {
+                    "Semua karakter tidur siang di Ruang Istirahat."
+                },
             )
         }
         scheduleToastClear()
@@ -604,10 +687,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startActivityCycle() {
         viewModelScope.launch {
-            delay(800L)
+            delay(700L)
             assignInitialActivities()
             while (true) {
-                delay(16_000L)
+                delay(11_500L)
                 rotateAutonomousActivities()
             }
         }
@@ -617,11 +700,15 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val map = mutableMapOf<Int, CharacterActivity>()
             state.slots.forEachIndexed { idx, slot ->
-                map[slot.id] = when (idx % 5) {
-                    0 -> CharacterActivity.BILLIARD
-                    1 -> CharacterActivity.COFFEE
-                    2 -> CharacterActivity.SWIMMING
-                    3 -> CharacterActivity.WORKING
+                map[slot.id] = when (idx) {
+                    0, 1 -> CharacterActivity.CHATTING
+                    2 -> CharacterActivity.BILLIARD
+                    3 -> CharacterActivity.COFFEE
+                    4 -> CharacterActivity.SWIMMING
+                    5 -> CharacterActivity.TOILET
+                    6 -> CharacterActivity.WORKING
+                    7 -> if (!state.isNight) CharacterActivity.NAPPING else CharacterActivity.WALKING
+                    8 -> CharacterActivity.BILLIARD
                     else -> CharacterActivity.WALKING
                 }
             }
@@ -630,25 +717,83 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun rotateAutonomousActivities() {
+        val now = System.currentTimeMillis()
         _uiState.update { state ->
-            val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
-            if (awake.isEmpty()) return@update state
             val nextMap = state.characterActivities.toMutableMap()
-            val pool = listOf(
-                CharacterActivity.BILLIARD,
-                CharacterActivity.COFFEE,
-                CharacterActivity.SWIMMING,
-                CharacterActivity.WORKING,
-                CharacterActivity.WALKING,
-            )
-            // Keep at least 2 players rotating naturally across fun activities
-            val pick1 = awake[speakerCursor % awake.size]
-            val pick2 = awake[(speakerCursor + 3) % awake.size]
-            val act1 = pool[chatterTick % pool.size]
-            val act2 = pool[(chatterTick + 2) % pool.size]
-            nextMap[pick1.id] = act1
-            nextMap[pick2.id] = act2
-            state.copy(characterActivities = nextMap)
+            val updatedBubbles = state.activeBubbles.toMutableMap()
+
+            // 1. Anyone finishing in Kamar Mandi returns to normal office life
+            state.slots.forEach { slot ->
+                if (nextMap[slot.id] == CharacterActivity.TOILET && !state.isSlotSleeping(slot.id)) {
+                    nextMap[slot.id] = if ((chatterTick + slot.id) % 2 == 0) CharacterActivity.WALKING else CharacterActivity.COFFEE
+                    updatedBubbles[slot.id] = CharacterBubble(
+                        slotId = slot.id,
+                        text = "Lega! Sudah cuci tangan juga dong.",
+                        tag = "TOILET",
+                        kind = BubbleKind.OFFICE,
+                        shownAtMs = now,
+                        durationMs = 4_800L,
+                    )
+                }
+            }
+
+            // 2. Wake someone who's been napping during the day so nappers rotate naturally
+            val currentNappers = state.slots.filter { nextMap[it.id] == CharacterActivity.NAPPING }
+            if (!state.isNight && currentNappers.size >= 2 && chatterTick % 2 == 0) {
+                val waking = currentNappers.first()
+                nextMap[waking.id] = CharacterActivity.WALKING
+                updatedBubbles[waking.id] = CharacterBubble(
+                    slotId = waking.id,
+                    text = "Hoam, udah cukup tidur siangnya! Balik kerja ah.",
+                    tag = "BANGUN",
+                    kind = BubbleKind.OFFICE,
+                    shownAtMs = now,
+                    durationMs = 5_000L,
+                )
+            }
+
+            val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
+            if (awake.isEmpty()) return@update state.copy(characterActivities = nextMap, activeBubbles = updatedBubbles)
+
+            // 3. Idle / bored WALKING characters decide to nap during the day when they have no task!
+            val boredWalkers = awake.filter { nextMap[it.id] == CharacterActivity.WALKING }
+            val napCount = state.slots.count { nextMap[it.id] == CharacterActivity.NAPPING }
+            if (!state.isNight && boredWalkers.isNotEmpty() && napCount < 2 && chatterTick % 2 == 1) {
+                val sleepy = boredWalkers.first()
+                nextMap[sleepy.id] = CharacterActivity.NAPPING
+            } else {
+                // Rotate lively realistic activities (social chatting pair, bathroom trip, billiard, coffee, swimming, work)
+                val pick1 = awake[speakerCursor % awake.size]
+                val pick2 = awake[(speakerCursor + 1) % awake.size]
+                when (chatterTick % 5) {
+                    0 -> {
+                        // Bathroom urge!
+                        nextMap[pick1.id] = CharacterActivity.TOILET
+                        updatedBubbles[pick1.id] = CharacterBubble(
+                            slotId = pick1.id,
+                            text = "Permisi, keburu pipis ke kamar mandi dulu ya!",
+                            tag = "TOILET",
+                            kind = BubbleKind.OFFICE,
+                            shownAtMs = now,
+                            durationMs = 5_400L,
+                        )
+                    }
+                    1, 2 -> {
+                        // Pair 2 coworkers face-to-face for live viral gossip & conversation!
+                        nextMap[pick1.id] = CharacterActivity.CHATTING
+                        nextMap[pick2.id] = CharacterActivity.CHATTING
+                    }
+                    3 -> {
+                        nextMap[pick1.id] = CharacterActivity.COFFEE
+                        nextMap[pick2.id] = CharacterActivity.BILLIARD
+                    }
+                    else -> {
+                        nextMap[pick1.id] = CharacterActivity.SWIMMING
+                        nextMap[pick2.id] = CharacterActivity.WALKING
+                    }
+                }
+            }
+            state.copy(characterActivities = nextMap, activeBubbles = updatedBubbles)
         }
     }
 
@@ -661,13 +806,46 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
             if (awake.isEmpty()) return@update state.copy(wakingToast = "Karakter sedang tidur di Ruang Istirahat! Bangunkan dulu.")
+
+            val updatedActivities = state.characterActivities.toMutableMap()
+            if (activity == CharacterActivity.NAPPING) {
+                val idleOrFirst = awake.filter { updatedActivities[it.id] == CharacterActivity.WALKING }.ifEmpty { awake }
+                val n1 = idleOrFirst.first()
+                val n2 = idleOrFirst.getOrNull(1)
+                if (!state.isNight) {
+                    updatedActivities[n1.id] = CharacterActivity.NAPPING
+                    if (n2 != null) updatedActivities[n2.id] = CharacterActivity.NAPPING
+                }
+                val updatedAwake = if (state.isNight) {
+                    state.awakeSlotIds - setOfNotNull(n1.id, n2?.id)
+                } else {
+                    state.awakeSlotIds
+                }
+                val toast = "${n1.name}${if (n2 != null) " & ${n2.name}" else ""} lagi rebahan tidur siang di Ruang Istirahat!"
+                return@update state.copy(
+                    selectedZone = OfficeZone.SEMUA,
+                    selectedFloor = 2,
+                    awakeSlotIds = updatedAwake,
+                    characterActivities = updatedActivities,
+                    activeFocusActivity = activity,
+                    activeBubbles = state.activeBubbles - setOfNotNull(n1.id, n2?.id),
+                    wakingToast = toast,
+                    cameraCommand = CameraCommand(
+                        seq = ++commandSeq,
+                        centerX = 3.8f,
+                        centerY = 8.9f,
+                        zoom = 1.48f,
+                        reset = false,
+                    ),
+                )
+            }
+
             val p1 = awake[speakerCursor % awake.size]
             val p2 = if (awake.size > 1) awake[(speakerCursor + 1) % awake.size] else null
             speakerCursor += 2
 
-            val updatedActivities = state.characterActivities.toMutableMap()
             updatedActivities[p1.id] = activity
-            if (p2 != null) updatedActivities[p2.id] = activity
+            if (p2 != null && activity != CharacterActivity.TOILET) updatedActivities[p2.id] = activity
 
             val (zone, line1, line2, toast) = when (activity) {
                 CharacterActivity.BILLIARD -> Quad(
@@ -688,6 +866,22 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     "Lomba nyebur yuk!",
                     "${p1.name}${if (p2 != null) " & ${p2.name}" else ""} lagi berenang di Kolam!",
                 )
+                CharacterActivity.TOILET -> Quad(
+                    OfficeZone.TOILET,
+                    "Keburu pipis! Ke kamar mandi dulu ya!",
+                    "Jangan lupa cuci tangan habis dari toilet!",
+                    "${p1.name} lagi menuju Kamar Mandi untuk pipis & cuci tangan!",
+                )
+                CharacterActivity.CHATTING -> {
+                    val headline = state.currentHeadline
+                    val topic = if (headline != null) "Eh udah denger? ${headline.title}" else "Eh sini merapat, ada gosip kantor seru nih!"
+                    Quad(
+                        OfficeZone.LOBBY,
+                        topic,
+                        "Seriusan tuh?! Cerita lengkapnya dong!",
+                        "${p1.name}${if (p2 != null) " & ${p2.name}" else ""} lagi ngobrol & gosip seru bareng!",
+                    )
+                }
                 else -> Quad(
                     OfficeZone.COMMAND,
                     "Kembali fokus kerja dulu guys!",
@@ -700,19 +894,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             updatedBubbles[p1.id] = CharacterBubble(
                 slotId = p1.id,
                 text = line1,
-                tag = activity.name,
-                kind = BubbleKind.OFFICE,
+                tag = if (activity == CharacterActivity.CHATTING) "GOSIP" else activity.name,
+                kind = if (activity == CharacterActivity.CHATTING) BubbleKind.GOSSIP else BubbleKind.OFFICE,
                 shownAtMs = now,
-                durationMs = 6_400L,
+                durationMs = 6_600L,
             )
-            if (p2 != null) {
+            if (p2 != null && activity != CharacterActivity.TOILET) {
                 updatedBubbles[p2.id] = CharacterBubble(
                     slotId = p2.id,
                     text = line2,
                     tag = "BALAS",
                     kind = BubbleKind.REPLY,
-                    shownAtMs = now + 200L,
-                    durationMs = 5_800L,
+                    shownAtMs = now + 320L,
+                    durationMs = 6_000L,
                 )
             }
 
@@ -741,13 +935,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     fun triggerGossipBurst() {
         val state = _uiState.value
         val nextHeadline = state.headlines.getOrNull(state.activeHeadlineIndex % state.headlines.size.coerceAtLeast(1))
+        triggerActivity(CharacterActivity.CHATTING)
         if (nextHeadline != null) {
             broadcastHeadline(nextHeadline)
             _uiState.update { it.copy(activeHeadlineIndex = (it.activeHeadlineIndex + 1) % it.headlines.size) }
-        } else {
-            emitNextBubbleBatch(initialSeed = true)
-            _uiState.update { it.copy(wakingToast = "Karakter mulai ngobrol bareng!") }
-            scheduleToastClear()
         }
     }
 

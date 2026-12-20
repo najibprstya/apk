@@ -75,6 +75,28 @@ private fun wrapParallax(norm: Float): Float {
 }
 
 /**
+ * Returns instantaneous realistic lightning flash intensity (0..1) with natural double-flicker bursts
+ * and irregular intervals across thunderstorms.
+ */
+fun stormLightningFlash(weather: WeatherMode, timeSec: Float): Float {
+    if (weather != WeatherMode.BADAI) return 0f
+    val period = 5.4f
+    val epoch = (timeSec / period).toInt()
+    val local = timeSec - epoch * period
+    val jitterDelay = 0.35f + skyHash(epoch * 37 + 13) * 1.45f
+    val t = local - jitterDelay
+    if (t !in 0f..0.52f) return 0f
+    return when {
+        t < 0.09f -> (t / 0.09f) * 1.0f
+        t < 0.17f -> 1.0f - ((t - 0.09f) / 0.08f) * 0.72f
+        t < 0.26f -> 0.28f + ((t - 0.17f) / 0.09f) * 0.56f
+        t < 0.38f -> 0.84f * (1f - (t - 0.26f) / 0.12f)
+        t < 0.45f -> 0.34f * sin(((t - 0.38f) / 0.07f) * PI).toFloat()
+        else -> 0f
+    }.coerceIn(0f, 1f)
+}
+
+/**
  * Realistic 3D-parallax atmospheric sky dome synchronized continuously to exact Jakarta WIB hour
  * (0.0..24.0f), WeatherMode, and cameraYawDeg rotation.
  */
@@ -84,6 +106,7 @@ fun DrawScope.drawSkyBackdrop(
     hourFloat: Float,
     timeSec: Float,
     cameraYawDeg: Float = 0f,
+    stormFlash: Float = stormLightningFlash(weather, timeSec),
 ) {
     val w = size.width
     val h = size.height
@@ -113,30 +136,35 @@ fun DrawScope.drawSkyBackdrop(
     drawRect(brush = Brush.verticalGradient(colors = gradedStops, startY = 0f, endY = h))
 
     // Subtle Rayleigh horizon haze band
-    val horizonY = h * 0.58f
+    val horizonY = h * 0.42f
     val horizonGlowCol = when {
-        isStorm -> Color(0xFF475569).copy(alpha = 0.18f)
-        isDark -> Color(0xFF3B5A9A).copy(alpha = 0.18f)
-        isTwilight -> Color(0xFFFFB27A).copy(alpha = 0.34f)
-        else -> Color(0xFFFFFFFF).copy(alpha = 0.28f)
+        isStorm -> Color(0xFF475569).copy(alpha = 0.22f)
+        isDark -> Color(0xFF3B5A9A).copy(alpha = 0.20f)
+        isTwilight -> Color(0xFFFFB27A).copy(alpha = 0.36f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.30f)
     }
     drawRect(
         brush = Brush.verticalGradient(
             colors = listOf(Color.Transparent, horizonGlowCol, Color.Transparent),
-            startY = horizonY - h * 0.22f,
-            endY = horizonY + h * 0.14f,
+            startY = horizonY - h * 0.18f,
+            endY = horizonY + h * 0.10f,
         ),
     )
 
-    // Dramatic lightning flash illumination during thunderstorms
-    val lightningCycle = timeSec % 6.8f
-    val flashStrength = if (isStorm && lightningCycle in 0.12f..0.44f) {
-        val t = (lightningCycle - 0.12f) / 0.32f
-        val pulse = if (t < 0.35f) 1f - t * 1.4f else if (t in 0.48f..0.72f) 0.65f else 0f
-        pulse.coerceIn(0f, 1f)
-    } else 0f
+    // Dramatic cloud-scattered lightning sky flash during thunderstorms
+    val flashStrength = stormFlash.coerceIn(0f, 1f)
     if (flashStrength > 0.02f) {
-        drawRect(color = Color(0xFFE0F2FE).copy(alpha = flashStrength * 0.25f))
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFE0F2FE).copy(alpha = flashStrength * 0.32f),
+                    Color(0xFFBAE6FD).copy(alpha = flashStrength * 0.20f),
+                    Color.Transparent,
+                ),
+                startY = 0f,
+                endY = h * 0.82f,
+            ),
+        )
     }
 
     // 2. Stars & Crescent Moon with Earthshine (visible at night and fading softly through twilight)
@@ -332,80 +360,143 @@ fun DrawScope.drawSkyBackdrop(
         }
     }
 
-    // 4. Three-layer 3D parallax drifting volumetric clouds (wisps, cumulus, horizon bank)
+    // 4. Multi-layered realistic volumetric feathered clouds (cirrus wisps, cumulonimbus/cumulus puffs, horizon mist)
     val baseCloudTop = when {
-        isDark && isStorm -> Color(0xFF1D273A)
-        isDark && isRain -> Color(0xFF28364C)
-        isDark -> Color(0xFF2D3F5F)
-        isStorm -> Color(0xFF4D5D73)
-        isRain -> Color(0xFF7B8CA1)
+        isDark && isStorm -> Color(0xFF202C42)
+        isDark && isRain -> Color(0xFF2A3950)
+        isDark -> Color(0xFF33476A)
+        isStorm -> Color(0xFF47576E)
+        isRain -> Color(0xFF7789A1)
         wibH in 5.2f..7.0f -> Color(0xFFFFEFE3)
-        wibH in 16.5f..18.7f -> Color(0xFFFFCFA8)
+        wibH in 16.5f..18.7f -> Color(0xFFFFD0AA)
         else -> Color(0xFFFFFFFF)
-    }
+    }.mixWith(Color(0xFFD8F3FF), flashStrength * 0.38f)
+
     val baseCloudShade = when {
         isDark -> Color(0xFF10192D)
-        isStorm -> Color(0xFF283447)
-        isRain -> Color(0xFF475569)
-        wibH in 5.2f..7.0f -> Color(0xFFD6A8B8)
-        wibH in 16.5f..18.7f -> Color(0xFFB8748D)
-        else -> Color(0xFFBDD0E3)
-    }
-    val cloudCount = when (weather) {
-        WeatherMode.CERAH -> 7
-        WeatherMode.BERAWAN -> 11
-        WeatherMode.HUJAN, WeatherMode.BADAI -> 14
-        WeatherMode.BERKABUT -> 10
-    }
-    val cloudAlphaBase = when {
-        isStorm -> 0.90f
-        isRain -> 0.84f
-        isFog -> 0.68f
-        weather == WeatherMode.BERAWAN -> 0.86f
-        else -> 0.76f
+        isStorm -> Color(0xFF243146)
+        isRain -> Color(0xFF46556B)
+        wibH in 5.2f..7.0f -> Color(0xFFCDA2B6)
+        wibH in 16.5f..18.7f -> Color(0xFFA96B88)
+        else -> Color(0xFFB5CAE0)
+    }.mixWith(Color(0xFF7DD3FC), flashStrength * 0.22f)
+
+    val cloudRim = when {
+        isDark -> Color(0xFF93C5FD).copy(alpha = 0.22f)
+        isStorm -> Color(0xFFCBD5E1).copy(alpha = 0.30f)
+        isTwilight -> Color(0xFFFFE4B8).copy(alpha = 0.72f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.85f)
     }
 
-    // Layer A: High wispy cirrus streaks (slower parallax)
-    for (wi in 0..3) {
-        val wx = wrapParallax(skyHash(wi * 41 + 9) + timeSec * 0.006f - yawNorm * 0.28f) * w
-        val wy = h * (0.07f + wi * 0.036f)
-        val wrx = w * 0.14f
-        val wry = h * 0.015f
+    val cloudCount = when (weather) {
+        WeatherMode.CERAH -> 6
+        WeatherMode.BERAWAN -> 10
+        WeatherMode.HUJAN, WeatherMode.BADAI -> 13
+        WeatherMode.BERKABUT -> 9
+    }
+    val cloudAlphaBase = when {
+        isStorm -> 0.88f
+        isRain -> 0.82f
+        isFog -> 0.65f
+        weather == WeatherMode.BERAWAN -> 0.84f
+        else -> 0.74f
+    }
+
+    // Layer A: Silky feathered high-altitude cirrus streaks
+    for (wi in 0..4) {
+        val wx = wrapParallax(skyHash(wi * 41 + 9) + timeSec * 0.0055f - yawNorm * 0.26f) * w
+        val wy = h * (0.06f + wi * 0.032f)
+        val wrx = w * (0.14f + skyHash(wi * 17) * 0.08f)
+        val wry = h * 0.022f
+        val cPos = Offset(wx, wy)
         drawOval(
-            color = baseCloudTop.copy(alpha = if (isDark) 0.14f else 0.34f),
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    baseCloudTop.copy(alpha = (if (isDark) 0.16f else 0.38f) * (1f - wi * 0.10f)),
+                    baseCloudTop.copy(alpha = if (isDark) 0.05f else 0.14f),
+                    Color.Transparent,
+                ),
+                center = cPos,
+                radius = wrx,
+            ),
             topLeft = Offset(wx - wrx, wy - wry),
             size = Size(wrx * 2f, wry * 2f),
         )
     }
 
-    // Layer B: Mid/Near volumetric cumulus puffs with sunlit rim & shaded underside
+    // Layer B: Soft volumetric cumulus banks built from feathered radial-gradient puffs (zero cartoon circles!)
+    fun drawSoftPuff(center: Offset, rad: Float, color: Color, alpha: Float) {
+        if (alpha <= 0.01f || rad <= 1f) return
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    color.copy(alpha = alpha),
+                    color.copy(alpha = alpha * 0.68f),
+                    color.copy(alpha = alpha * 0.20f),
+                    Color.Transparent,
+                ),
+                center = center,
+                radius = rad,
+            ),
+            radius = rad,
+            center = center,
+        )
+    }
+
+    val lightningStrikeSeed = (timeSec / 5.4f).toInt()
+    val strikeAnchorX = w * (0.26f + skyHash(lightningStrikeSeed * 41) * 0.48f)
+
     for (ci in 0 until cloudCount) {
         val isNear = ci % 3 == 0
-        val parallaxFactor = if (isNear) 0.62f else 0.38f
-        val speed = (if (isNear) 0.015f else 0.009f) + (ci % 4) * 0.003f + (if (isStorm) 0.018f else 0f)
+        val parallaxFactor = if (isNear) 0.62f else 0.36f
+        val speed = (if (isNear) 0.013f else 0.008f) + (ci % 4) * 0.0025f + (if (isStorm) 0.016f else 0f)
         val cx = wrapParallax(skyHash(ci * 23 + 11) + timeSec * speed - yawNorm * parallaxFactor) * w
-        val cy = h * (0.11f + skyHash(ci * 19 + 5) * (if (isRain) 0.30f else 0.23f))
-        val cScale = (if (isNear) 1.08f else 0.78f) * (0.78f + skyHash(ci * 37) * 0.56f) * (if (isRain) 1.32f else 1.0f)
-        val rx = size.minDimension * 0.098f * cScale
-        val ry = rx * 0.37f
-        val ca = cloudAlphaBase * (if (isNear) 1f else 0.78f)
+        val cy = h * (0.10f + skyHash(ci * 19 + 5) * (if (isRain) 0.28f else 0.21f))
+        val cScale = (if (isNear) 1.15f else 0.82f) * (0.80f + skyHash(ci * 37) * 0.55f) * (if (isRain) 1.38f else 1.0f)
+        val rx = size.minDimension * 0.115f * cScale
+        val ry = rx * 0.44f
+        val ca = cloudAlphaBase * (if (isNear) 0.96f else 0.72f)
 
-        // Flat shaded base cloud shadow
+        // Cool flat atmospheric shadow base (multi-puff feathered underbelly)
         drawOval(
-            color = baseCloudShade.copy(alpha = ca * 0.88f),
-            topLeft = Offset(cx - rx, cy - ry * 0.32f),
-            size = Size(rx * 2f, ry * 1.32f),
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    baseCloudShade.copy(alpha = ca * 0.86f),
+                    baseCloudShade.copy(alpha = ca * 0.45f),
+                    Color.Transparent,
+                ),
+                center = Offset(cx, cy + ry * 0.12f),
+                radius = rx * 1.15f,
+            ),
+            topLeft = Offset(cx - rx * 1.18f, cy - ry * 0.42f),
+            size = Size(rx * 2.36f, ry * 1.56f),
         )
-        // Rounded volumetric lobes
-        drawCircle(baseCloudTop.copy(alpha = ca), radius = ry * 1.15f, center = Offset(cx - rx * 0.44f, cy - ry * 0.34f))
-        drawCircle(baseCloudTop.copy(alpha = ca), radius = ry * 1.52f, center = Offset(cx + rx * 0.02f, cy - ry * 0.66f))
-        drawCircle(baseCloudTop.copy(alpha = ca), radius = ry * 1.08f, center = Offset(cx + rx * 0.48f, cy - ry * 0.26f))
-        // Crisp sunlit upper specular edge
+
+        // Layered cumulus billowing puffs (back-to-front vertical volume)
+        drawSoftPuff(Offset(cx - rx * 0.58f, cy - ry * 0.08f), ry * 1.25f, baseCloudShade.mixWith(baseCloudTop, 0.52f), ca * 0.85f)
+        drawSoftPuff(Offset(cx + rx * 0.56f, cy - ry * 0.04f), ry * 1.18f, baseCloudShade.mixWith(baseCloudTop, 0.48f), ca * 0.85f)
+        drawSoftPuff(Offset(cx - rx * 0.30f, cy - ry * 0.44f), ry * 1.48f, baseCloudTop, ca * 0.92f)
+        drawSoftPuff(Offset(cx + rx * 0.24f, cy - ry * 0.38f), ry * 1.38f, baseCloudTop, ca * 0.90f)
+        drawSoftPuff(Offset(cx - rx * 0.02f, cy - ry * 0.76f), ry * 1.62f, baseCloudTop, ca)
+
+        // Sunlit warm/bright upper silver lining along cloud ridge
         if (!isRain) {
-            drawCircle(
-                color = Color.White.copy(alpha = if (isDark) 0.09f else if (isTwilight) 0.38f else 0.48f),
-                radius = ry * 0.92f,
-                center = Offset(cx - rx * 0.08f, cy - ry * 0.88f),
+            drawSoftPuff(
+                center = Offset(cx - rx * 0.06f, cy - ry * 0.96f),
+                rad = ry * 1.12f,
+                color = cloudRim,
+                alpha = if (isDark) 0.16f else if (isTwilight) 0.52f else 0.62f,
+            )
+        }
+
+        // Inner sheet-lightning scatter glowing INSIDE clouds nearest the strike!
+        if (isStorm && flashStrength > 0.08f) {
+            val distNorm = (1f - abs(cx - strikeAnchorX) / (w * 0.42f)).coerceIn(0.15f, 1f)
+            drawSoftPuff(
+                center = Offset(cx, cy - ry * 0.20f),
+                rad = rx * 0.95f,
+                color = Color(0xFFE0F2FE),
+                alpha = flashStrength * 0.68f * distNorm,
             )
         }
     }
@@ -496,33 +587,89 @@ fun DrawScope.drawSkyBackdrop(
     }
     drawPath(midHills, color = midHillCol.copy(alpha = 0.56f))
 
-    // Valley ground wash blending horizon smoothly into the isometric campus grounds
-    val groundWash = when {
-        isDark -> Color(0xFF0A1426)
-        isTwilight -> Color(0xFF8C7A72)
-        wibH < 9f -> Color(0xFFCDE0C2)
-        else -> Color(0xFFBEDBB8)
-    }.mixWith(if (isFog) fogTint else Color.Transparent, if (isFog) 0.46f else 0f)
+    // Solid grounded earth & lush park meadow filling from horizon downward so the building NEVER appears floating
+    val groundNearHorizon = when {
+        isDark -> Color(0xFF10202E)
+        isTwilight -> Color(0xFF566B54)
+        isStorm -> Color(0xFF3A5243)
+        isRain -> Color(0xFF47694F)
+        wibH < 9f -> Color(0xFF6B9E62)
+        else -> Color(0xFF5E9A54)
+    }.mixWith(if (isFog) fogTint else Color.Transparent, if (isFog) 0.48f else 0f)
+    val groundForeground = when {
+        isDark -> Color(0xFF0A141E)
+        isTwilight -> Color(0xFF3E4D3E)
+        isStorm -> Color(0xFF2B3F33)
+        isRain -> Color(0xFF36553E)
+        else -> Color(0xFF457B3E)
+    }.mixWith(if (isFog) fogTint else Color.Transparent, if (isFog) 0.42f else 0f)
     drawRect(
         brush = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, groundWash.copy(alpha = 0.72f)),
-            startY = horizonY,
+            colors = listOf(groundNearHorizon, groundForeground),
+            startY = horizonY + h * 0.03f,
             endY = h,
         ),
+        topLeft = Offset(0f, horizonY + h * 0.03f),
+        size = Size(w, h - (horizonY + h * 0.03f)),
     )
 
-    // Forked lightning bolt high in storm sky behind building
-    if (isStorm && flashStrength > 0.35f) {
-        val lx = w * (0.28f + skyHash((timeSec / 6.8f).toInt() * 41) * 0.46f)
-        val bolt = Path().apply {
-            moveTo(lx, 0f)
-            lineTo(lx - 18f, h * 0.14f)
-            lineTo(lx + 10f, h * 0.24f)
-            lineTo(lx - 14f, h * 0.39f)
-            lineTo(lx + 6f, h * 0.50f)
+    // Realistic multi-forked jagged lightning bolt descending from storm cloud base
+    if (isStorm && flashStrength > 0.22f) {
+        val strikeEpoch = (timeSec / 5.4f).toInt()
+        val lx = w * (0.26f + skyHash(strikeEpoch * 41) * 0.48f) - (sin(yawNorm * 2 * PI).toFloat() * w * 0.06f)
+        val cloudOriginY = h * 0.14f
+
+        // Bright ionised cloud-core discharge bloom
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFFFF).copy(alpha = flashStrength * 0.85f),
+                    Color(0xFF7DD3FC).copy(alpha = flashStrength * 0.42f),
+                    Color.Transparent,
+                ),
+                center = Offset(lx, cloudOriginY),
+                radius = size.minDimension * 0.22f,
+            ),
+            radius = size.minDimension * 0.22f,
+            center = Offset(lx, cloudOriginY),
+        )
+
+        val mainPts = mutableListOf(Offset(lx, cloudOriginY))
+        var curX = lx
+        var curY = cloudOriginY
+        val segments = 8
+        for (si in 1..segments) {
+            val jitter = (skyHash(strikeEpoch * 97 + si * 19) - 0.5f) * (w * 0.065f)
+            curX += jitter
+            curY += (h * 0.41f) / segments
+            mainPts += Offset(curX, curY)
         }
-        drawPath(bolt, color = Color(0xFF7DD3FC).copy(alpha = flashStrength * 0.45f), style = Stroke(width = 7f, cap = StrokeCap.Round))
-        drawPath(bolt, color = Color.White.copy(alpha = flashStrength * 0.95f), style = Stroke(width = 2.4f, cap = StrokeCap.Round))
+
+        val mainBolt = Path().apply {
+            moveTo(mainPts.first().x, mainPts.first().y)
+            for (i in 1 until mainPts.size) lineTo(mainPts[i].x, mainPts[i].y)
+        }
+
+        // Outer electric plasma corona + crisp blazing white core
+        drawPath(mainBolt, color = Color(0xFF38BDF8).copy(alpha = flashStrength * 0.34f), style = Stroke(width = 11.5f, cap = StrokeCap.Round))
+        drawPath(mainBolt, color = Color(0xFFBAE6FD).copy(alpha = flashStrength * 0.65f), style = Stroke(width = 5.4f, cap = StrokeCap.Round))
+        drawPath(mainBolt, color = Color.White.copy(alpha = flashStrength * 0.98f), style = Stroke(width = 2.3f, cap = StrokeCap.Round))
+
+        // Forked secondary branches snapping diagonally off bends
+        listOf(2 to -1f, 4 to 1f, 5 to -0.8f).forEachIndexed { bi, (nodeIdx, side) ->
+            val anchor = mainPts.getOrNull(nodeIdx) ?: return@forEachIndexed
+            val bx1 = anchor.x + side * w * (0.028f + skyHash(strikeEpoch * 53 + bi) * 0.025f)
+            val by1 = anchor.y + h * 0.055f
+            val bx2 = bx1 + side * w * 0.032f + (skyHash(strikeEpoch * 71 + bi) - 0.5f) * 18f
+            val by2 = by1 + h * 0.072f
+            val branch = Path().apply {
+                moveTo(anchor.x, anchor.y)
+                lineTo(bx1, by1)
+                lineTo(bx2, by2)
+            }
+            drawPath(branch, color = Color(0xFF7DD3FC).copy(alpha = flashStrength * 0.48f), style = Stroke(width = 3.2f, cap = StrokeCap.Round))
+            drawPath(branch, color = Color.White.copy(alpha = flashStrength * 0.85f), style = Stroke(width = 1.25f, cap = StrokeCap.Round))
+        }
     }
 }
 

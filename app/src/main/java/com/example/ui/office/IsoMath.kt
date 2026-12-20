@@ -23,6 +23,7 @@ data class IsoCamera(
     val isNight: Boolean = false,
     val warmTint: Float = 0f, // 0 = day, >0 = golden hour/sunrise warm wash
     val coolTint: Float = 0f, // >0 = dawn/moonlight cool hue
+    val stormFlash: Float = 0f, // 0..1 crisp electric flash illumination during thunderstorms
     val sunShiftX: Float = 0.24f,
     val sunShiftY: Float = 0.16f,
     val yawRad: Float = 0f,
@@ -72,13 +73,16 @@ fun Color.mixWith(other: Color, ratio: Float): Color {
 fun Color.applyMood(cam: IsoCamera): Color {
     var c = this
     if (cam.warmTint > 0f) {
-        c = c.mixWith(Color(0xFFFFCFA0), cam.warmTint * 0.18f)
+        c = c.mixWith(Color(0xFFFFC890), cam.warmTint * 0.24f)
     }
     if (cam.coolTint > 0f) {
-        c = c.mixWith(Color(0xFF93C5FD), cam.coolTint * 0.12f)
+        c = c.mixWith(Color(0xFF93C5FD), cam.coolTint * 0.16f)
     }
     if (cam.isNight) {
-        c = c.mixWith(Color(0xFF1A233A), 0.36f)
+        c = c.mixWith(Color(0xFF141E36), 0.42f)
+    }
+    if (cam.stormFlash > 0.02f) {
+        c = c.mixWith(Color(0xFFE0F2FE), cam.stormFlash * 0.44f)
     }
     return c.copy(alpha = (c.alpha * cam.alpha).coerceIn(0f, 1f))
 }
@@ -134,21 +138,28 @@ fun DrawScope.drawIsoBox(
 
     val stroke = strokeColor?.copy(alpha = (strokeColor.alpha * cam.alpha).coerceIn(0f, 1f))
 
+    // Hour-aware solar directional shading bias + lightning specular boost
+    val dirBias = (cam.sunShiftX * 0.09f).coerceIn(-0.07f, 0.07f)
+    val flashLift = cam.stormFlash * 0.14f
+    val effLeft = leftColor.shade((1f + dirBias + flashLift).coerceIn(0.84f, 1.18f))
+    val effRight = rightColor.shade((1f - dirBias * 1.15f + flashLift * 0.5f).coerceIn(0.76f, 1.12f))
+    val effTop = topColor.shade((1f + flashLift * 0.9f).coerceIn(0.92f, 1.18f))
+
     if (drawLeft || drawRight) {
         if (cam.yawRad == 0f) {
             if (drawLeft) {
-                drawIsoQuad(p011, p111, p110, p010, leftColor.applyMood(cam), stroke, strokeWidth)
+                drawIsoQuad(p011, p111, p110, p010, effLeft.applyMood(cam), stroke, strokeWidth)
             }
             if (drawRight) {
-                drawIsoQuad(p111, p101, p100, p110, rightColor.applyMood(cam), stroke, strokeWidth)
+                drawIsoQuad(p111, p101, p100, p110, effRight.applyMood(cam), stroke, strokeWidth)
             }
         } else {
             data class BoxFace(val a: Offset, val b: Offset, val c: Offset, val d: Offset, val color: Color, val depth: Float, val show: Boolean)
             val faces = listOf(
-                BoxFace(p011, p111, p110, p010, leftColor, (p010.y + p110.y) * 0.5f, drawLeft),
-                BoxFace(p111, p101, p100, p110, rightColor, (p110.y + p100.y) * 0.5f, drawRight),
-                BoxFace(p101, p001, p000, p100, leftColor.shade(0.92f), (p100.y + p000.y) * 0.5f, drawLeft),
-                BoxFace(p001, p011, p010, p000, rightColor.shade(0.92f), (p000.y + p010.y) * 0.5f, drawRight),
+                BoxFace(p011, p111, p110, p010, effLeft, (p010.y + p110.y) * 0.5f, drawLeft),
+                BoxFace(p111, p101, p100, p110, effRight, (p110.y + p100.y) * 0.5f, drawRight),
+                BoxFace(p101, p001, p000, p100, effLeft.shade(0.92f), (p100.y + p000.y) * 0.5f, drawLeft),
+                BoxFace(p001, p011, p010, p000, effRight.shade(0.92f), (p000.y + p010.y) * 0.5f, drawRight),
             ).sortedBy { it.depth }.takeLast(2)
             for (f in faces) {
                 if (f.show) {
@@ -159,7 +170,7 @@ fun DrawScope.drawIsoBox(
     }
     // Top face (+Z)
     if (drawTop) {
-        drawIsoQuad(p001, p101, p111, p011, topColor.applyMood(cam), stroke, strokeWidth)
+        drawIsoQuad(p001, p101, p111, p011, effTop.applyMood(cam), stroke, strokeWidth)
     }
 }
 

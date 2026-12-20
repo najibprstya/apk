@@ -23,15 +23,16 @@ enum class OfficeZone(
     val focusZoom: Float,
 ) {
     SEMUA("ALL", "Semua", "KANTOR MUSENG", 0, ZoneAllColor, 0xFF6366F1, 0f, 0f, 1.0f),
-    COMMAND("COMMAND", "Command Center", "COMMAND CENTER", 1, ZoneCommandColor, 0xFF2563EB, 8.2f, 13.0f, 1.48f),
-    KERJA("KERJA", "Ruang Kerja", "RUANG KERJA", 1, ZoneWorkColor, 0xFF14B8A6, 8.2f, 5.1f, 1.48f),
-    SERVER("SERVER", "Server & Lab", "SERVER LAB", 1, ZoneServerColor, 0xFF475569, 8.2f, 1.8f, 1.54f),
-    LOBBY("LOBBY", "Lobby Utama", "LOBBY MUSENG", 1, ZoneLobbyColor, 0xFFEC4899, 11.4f, 7.6f, 1.44f),
-    KAFE("KAFE", "Kafe & Kopi", "KAFE LOUNGE", 1, ZoneCafeColor, 0xFFD97706, 11.4f, 12.6f, 1.44f),
-    KOLAM("KOLAM", "Kolam Renang", "KOLAM & TAMAN", 1, ZonePoolColor, 0xFF06B6D4, 11.3f, 2.5f, 1.46f),
-    CHILL("CHILL", "Chill & Billiard", "CHILL & BILLIARD", 2, Color(0xFF10B981), 0xFF10B981, 3.4f, 9.5f, 1.50f),
-    MUSIK("MUSIK", "Studio Musik", "STUDIO MUSIK", 2, ZoneMusicColor, 0xFFEA580C, 3.4f, 13.4f, 1.50f),
-    GAME("GAME", "Game & Bioskop", "GAME & CINEMA", 2, ZoneGameColor, 0xFF8B5CF6, 3.4f, 1.9f, 1.52f);
+    COMMAND("COMMAND", "Command Center", "COMMAND CENTER", 1, ZoneCommandColor, 0xFF2563EB, 12.1f, 21.6f, 1.48f),
+    KERJA("KERJA", "Ruang Kerja", "RUANG KERJA", 1, ZoneWorkColor, 0xFF14B8A6, 12.1f, 8.3f, 1.50f),
+    SERVER("SERVER", "Server & Lab", "SERVER LAB", 1, ZoneServerColor, 0xFF475569, 12.1f, 2.5f, 1.52f),
+    LOBBY("LOBBY", "Lobby Utama", "LOBBY MUSENG", 1, ZoneLobbyColor, 0xFFEC4899, 18.8f, 13.4f, 1.45f),
+    TOILET("TOILET", "Kamar Mandi", "KAMAR MANDI", 1, Color(0xFF0284C7), 0xFF0284C7, 12.8f, 14.2f, 1.56f),
+    KAFE("KAFE", "Kafe & Kopi", "KAFE LOUNGE", 1, ZoneCafeColor, 0xFFD97706, 18.8f, 21.7f, 1.45f),
+    KOLAM("KOLAM", "Kolam Renang", "KOLAM & TAMAN", 1, ZonePoolColor, 0xFF06B6D4, 18.8f, 4.5f, 1.44f),
+    CHILL("CHILL", "Chill & Billiard", "CHILL & BILLIARD", 2, Color(0xFF10B981), 0xFF10B981, 4.0f, 15.7f, 1.50f),
+    MUSIK("MUSIK", "Studio Musik", "STUDIO MUSIK", 2, ZoneMusicColor, 0xFFEA580C, 3.8f, 22.5f, 1.48f),
+    GAME("GAME", "Game & Bioskop", "GAME & CINEMA", 2, ZoneGameColor, 0xFF8B5CF6, 3.8f, 2.5f, 1.50f);
 
     companion object {
         val roomZones: List<OfficeZone> = entries.filter { it != SEMUA }
@@ -45,6 +46,9 @@ enum class CharacterActivity {
     COFFEE,
     SWIMMING,
     WORKING,
+    TOILET,
+    CHATTING,
+    NAPPING,
 }
 
 enum class LightingMode(val label: String) {

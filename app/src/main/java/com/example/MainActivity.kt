@@ -89,8 +89,7 @@ class MainActivity : ComponentActivity() {
                 if (state.showManageSheet) {
                     ManageAccountsDialog(
                         slots = state.slots,
-                        isNight = state.isNight,
-                        awakeSlotIds = state.awakeSlotIds,
+                        isSlotSleeping = state::isSlotSleeping,
                         onToggleSleep = { slot ->
                             if (state.isSlotSleeping(slot.id)) {
                                 viewModel.wakeSlot(slot)

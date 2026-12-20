@@ -41,67 +41,74 @@ data class SimCharacter(
     val isSwimming: Boolean = false,
     val isBilliard: Boolean = false,
     val isCoffee: Boolean = false,
+    val isTalking: Boolean = false,
+    val isToiletPose: Boolean = false,
+    val isWashingHands: Boolean = false,
+    val facingDx: Float = 0f,
+    val facingDy: Float = 1f,
     val billiardSlotIndex: Int = 0,
     val sleepAlongY: Boolean = true,
     val sleepNeedsMattress: Boolean = false,
 )
 
 object OfficeFloorPlan {
-    // Massive, elongated, completely roofless 2-floor cutaway campus matching the reference photo!
-    const val BASE_W = 13.2f
-    const val BASE_D = 15.6f
+    // Expansive 3x-scale, spacious, completely roofless 2-floor campus with wide corridors between rooms!
+    const val BASE_W = 21.6f
+    const val BASE_D = 25.6f
+    const val SLAB_H = 0.18f
     const val L1_Z = 0.0f
-    const val L2_Z = 2.05f
-    const val WALL_H = 1.28f
+    const val L2_Z = 2.65f
+    const val WALL_H = 1.58f
 
-    // Key interactive anchor spots
-    const val BILLIARD_CENTER_X = 3.85f
-    const val BILLIARD_CENTER_Y = 9.50f
-    const val BILLIARD_TABLE_W = 2.16f
-    const val BILLIARD_TABLE_D = 1.24f
+    // Key interactive anchor spots inside spacious rooms
+    const val BILLIARD_CENTER_X = 4.55f
+    const val BILLIARD_CENTER_Y = 15.70f
+    const val BILLIARD_TABLE_W = 2.60f
+    const val BILLIARD_TABLE_D = 1.48f
 
     // Strict billiard keep-out footprint so characters NEVER walk on top of the billiard table!
-    const val BILLIARD_EXCL_X_MIN = BILLIARD_CENTER_X - BILLIARD_TABLE_W * 0.5f - 0.34f
-    const val BILLIARD_EXCL_X_MAX = BILLIARD_CENTER_X + BILLIARD_TABLE_W * 0.5f + 0.34f
-    const val BILLIARD_EXCL_Y_MIN = BILLIARD_CENTER_Y - BILLIARD_TABLE_D * 0.5f - 0.34f
-    const val BILLIARD_EXCL_Y_MAX = BILLIARD_CENTER_Y + BILLIARD_TABLE_D * 0.5f + 0.34f
+    const val BILLIARD_EXCL_X_MIN = BILLIARD_CENTER_X - BILLIARD_TABLE_W * 0.5f - 0.36f
+    const val BILLIARD_EXCL_X_MAX = BILLIARD_CENTER_X + BILLIARD_TABLE_W * 0.5f + 0.36f
+    const val BILLIARD_EXCL_Y_MIN = BILLIARD_CENTER_Y - BILLIARD_TABLE_D * 0.5f - 0.36f
+    const val BILLIARD_EXCL_Y_MAX = BILLIARD_CENTER_Y + BILLIARD_TABLE_D * 0.5f + 0.36f
 
-    const val COFFEE_BAR_X = 11.45f
-    const val COFFEE_BAR_Y = 13.85f
-    const val POOL_CENTER_X = 11.25f
-    const val POOL_CENTER_Y = 2.60f
+    const val COFFEE_BAR_X = 18.25f
+    const val COFFEE_BAR_Y = 23.00f
+    const val POOL_CENTER_X = 18.50f
+    const val POOL_CENTER_Y = 3.72f
 
-    // Dedicated single beds placed STRICTLY inside RUANG ISTIRAHAT (Floor 2 mint room, Y = 3.8..7.6)
+    // Dedicated single beds placed STRICTLY inside RUANG ISTIRAHAT (Floor 2 mint room, Y = 6.1..11.7)
     val restRoomBedCoords: List<Pair<Float, Float>> = listOf(
-        // Row 1 (5 single beds)
-        1.10f to 4.35f,
-        2.15f to 4.35f,
-        3.20f to 4.35f,
-        4.25f to 4.35f,
-        5.30f to 4.35f,
-        // Row 2 (5 single beds)
-        1.10f to 5.95f,
-        2.15f to 5.95f,
-        3.20f to 5.95f,
-        4.25f to 5.95f,
-        5.30f to 5.95f,
+        // Row 1 (5 spaciously spaced single beds)
+        1.25f to 6.75f,
+        2.45f to 6.75f,
+        3.65f to 6.75f,
+        4.85f to 6.75f,
+        6.05f to 6.75f,
+        // Row 2 (5 spaciously spaced single beds with wide 1.56u center walkway)
+        1.25f to 9.45f,
+        2.45f to 9.45f,
+        3.65f to 9.45f,
+        4.85f to 9.45f,
+        6.05f to 9.45f,
     )
 
     fun boundsFor(zone: OfficeZone): ZoneBounds = when (zone) {
-        // Floor 2 (Back elevated deep wing X=0..6.8)
-        OfficeZone.MUSIK -> ZoneBounds(1.2f, 5.8f, 12.8f, 14.9f, L2_Z + 0.16f)
-        // Wide walkable rug aisle cleanly in front of/beside the billiard table (never inside it!)
-        OfficeZone.CHILL -> ZoneBounds(1.55f, 2.25f, 8.25f, 10.75f, L2_Z + 0.16f)
-        OfficeZone.GAME -> ZoneBounds(1.8f, 5.8f, 1.5f, 3.2f, L2_Z + 0.16f)
-        // Floor 1 (Sprawling wide ground floor X=6.8..13.2)
-        OfficeZone.COMMAND -> ZoneBounds(8.2f, 9.4f, 11.2f, 14.4f, L1_Z + 0.16f)
-        OfficeZone.KERJA -> ZoneBounds(8.2f, 9.4f, 4.4f, 6.7f, L1_Z + 0.16f)
-        OfficeZone.SERVER -> ZoneBounds(8.3f, 9.4f, 0.8f, 2.9f, L1_Z + 0.16f)
-        OfficeZone.KAFE -> ZoneBounds(10.8f, 12.4f, 10.5f, 14.2f, L1_Z + 0.16f)
-        OfficeZone.LOBBY -> ZoneBounds(10.5f, 12.4f, 6.2f, 9.1f, L1_Z + 0.16f)
-        // Dry deck beside the pool & umbrella so non-swimmers NEVER stand on top of water!
-        OfficeZone.KOLAM -> ZoneBounds(10.2f, 12.1f, 4.72f, 5.20f, L1_Z + 0.16f)
-        OfficeZone.SEMUA -> ZoneBounds(10.5f, 12.4f, 6.2f, 9.1f, L1_Z + 0.16f)
+        // Floor 2 (Back elevated deep wing X=0..9.6, rooms X=0.2..7.4, wide skywalk X=7.4..9.5)
+        OfficeZone.MUSIK -> ZoneBounds(1.4f, 6.8f, 22.0f, 24.6f, L2_Z + SLAB_H)
+        // Spacious lounge aisle cleanly west of billiard table keep-out
+        OfficeZone.CHILL -> ZoneBounds(1.75f, 2.75f, 13.70f, 17.65f, L2_Z + SLAB_H)
+        OfficeZone.GAME -> ZoneBounds(1.5f, 6.8f, 1.8f, 4.2f, L2_Z + SLAB_H)
+        // Floor 1 (Back Band X=9.85..14.4, Central Atrium Boulevard X=14.5..16.3, Front Band X=16.3..21.4)
+        OfficeZone.COMMAND -> ZoneBounds(11.6f, 13.9f, 18.6f, 24.4f, L1_Z + SLAB_H)
+        OfficeZone.KERJA -> ZoneBounds(11.6f, 13.9f, 6.5f, 10.1f, L1_Z + SLAB_H)
+        OfficeZone.SERVER -> ZoneBounds(11.5f, 13.9f, 1.1f, 4.2f, L1_Z + SLAB_H)
+        OfficeZone.KAFE -> ZoneBounds(17.9f, 20.6f, 18.6f, 24.4f, L1_Z + SLAB_H)
+        OfficeZone.LOBBY -> ZoneBounds(17.2f, 20.6f, 10.7f, 15.8f, L1_Z + SLAB_H)
+        OfficeZone.TOILET -> ZoneBounds(11.55f, 14.05f, 14.25f, 15.35f, L1_Z + SLAB_H)
+        // Wide dry poolside terrace deck (Y=7.0..8.5) so non-swimmers NEVER walk into the water
+        OfficeZone.KOLAM -> ZoneBounds(16.7f, 20.1f, 7.05f, 8.45f, L1_Z + SLAB_H)
+        OfficeZone.SEMUA -> ZoneBounds(15.0f, 18.8f, 11.2f, 15.8f, L1_Z + SLAB_H)
     }
 
     /**
@@ -114,10 +121,10 @@ object OfficeFloorPlan {
             val dTop = y - BILLIARD_EXCL_Y_MIN
             val dBot = BILLIARD_EXCL_Y_MAX - y
             return when (minOf(dLeft, dRight, dTop, dBot)) {
-                dLeft -> BILLIARD_EXCL_X_MIN - 0.05f to y
-                dRight -> BILLIARD_EXCL_X_MAX + 0.05f to y
-                dTop -> x to BILLIARD_EXCL_Y_MIN - 0.05f
-                else -> x to BILLIARD_EXCL_Y_MAX + 0.05f
+                dLeft -> BILLIARD_EXCL_X_MIN - 0.06f to y
+                dRight -> BILLIARD_EXCL_X_MAX + 0.06f to y
+                dTop -> x to BILLIARD_EXCL_Y_MIN - 0.06f
+                else -> x to BILLIARD_EXCL_Y_MAX + 0.06f
             }
         }
         return x to y
@@ -129,40 +136,80 @@ object OfficeFloorPlan {
     fun billiardSpotFor(slotIndex: Int): Pair<Float, Float> {
         return when (slotIndex % 2) {
             // Active shooter standing cleanly past the west short rail (-X), aiming straight along +X
-            0 -> (BILLIARD_CENTER_X - BILLIARD_TABLE_W * 0.5f - 0.38f) to BILLIARD_CENTER_Y
+            0 -> (BILLIARD_CENTER_X - BILLIARD_TABLE_W * 0.5f - 0.42f) to BILLIARD_CENTER_Y
             // Opponent standing cleanly past the east short rail (+X), watching with cue resting upright
-            else -> (BILLIARD_CENTER_X + BILLIARD_TABLE_W * 0.5f + 0.38f) to (BILLIARD_CENTER_Y + 0.16f)
+            else -> (BILLIARD_CENTER_X + BILLIARD_TABLE_W * 0.5f + 0.42f) to (BILLIARD_CENTER_Y + 0.18f)
         }
     }
 
     fun coffeeSpotFor(slotIndex: Int): Pair<Float, Float> {
-        return (COFFEE_BAR_X - 0.25f + (slotIndex % 2) * 0.45f) to (COFFEE_BAR_Y - 0.85f + (slotIndex % 3) * 0.22f)
+        return (COFFEE_BAR_X - 0.20f + (slotIndex % 2) * 0.65f) to (COFFEE_BAR_Y - 1.15f + (slotIndex % 3) * 0.48f)
     }
 
     fun pushOutsidePoolWater(x: Float, y: Float): Pair<Float, Float> {
-        val xMin = 9.78f
-        val xMax = 12.72f
-        val yMin = 0.48f
-        val yMax = 4.68f
+        val xMin = 16.45f
+        val xMax = 20.55f
+        val yMin = 0.65f
+        val yMax = 6.80f
         if (x in xMin..xMax && y in yMin..yMax) {
-            return x.coerceIn(10.1f, 12.2f) to (yMax + 0.06f)
+            return x.coerceIn(16.7f, 20.1f) to (yMax + 0.08f)
         }
         return x to y
     }
 
     fun swimLaneHeading(slotIndex: Int, timeSec: Float): Float {
-        return if (cos((timeSec * 0.62f + slotIndex * 2.1f).toDouble()) >= 0.0) 1f else -1f
+        return if (cos((timeSec * 0.56f + slotIndex * 2.1f).toDouble()) >= 0.0) 1f else -1f
     }
 
     fun swimSpotFor(slotIndex: Int, timeSec: Float): Pair<Float, Float> {
         val laneX = when (slotIndex % 3) {
-            0 -> 10.62f
-            1 -> 11.35f
-            else -> 12.02f
+            0 -> 17.50f
+            1 -> 18.50f
+            else -> 19.50f
         }
-        val t = sin((timeSec * 0.62f + slotIndex * 2.1f).toDouble()).toFloat()
-        val sy = 2.60f + t * 1.28f
+        val t = sin((timeSec * 0.56f + slotIndex * 2.1f).toDouble()).toFloat()
+        val sy = POOL_CENTER_Y + t * 2.02f
         return laneX to sy
+    }
+
+    fun toiletStallSpotFor(stallIndex: Int): Pair<Float, Float> {
+        return when (stallIndex % 2) {
+            0 -> 12.00f to 13.00f
+            else -> 13.60f to 13.00f
+        }
+    }
+
+    fun toiletSinkSpotFor(stallIndex: Int): Pair<Float, Float> {
+        return when (stallIndex % 2) {
+            0 -> 12.05f to 15.22f
+            else -> 13.55f to 15.22f
+        }
+    }
+
+    data class ChatSpot(val x: Float, val y: Float, val floor: Int, val partnerX: Float, val partnerY: Float)
+
+    fun chatPairSpotFor(pairIndex: Int, isSecond: Boolean): ChatSpot {
+        val pairs = listOf(
+            // Floor 1 Grand Lobby Lounge
+            (17.55f to 14.35f) to (18.65f to 14.65f) to 1,
+            // Floor 1 Central Atrium Boulevard
+            (15.05f to 12.60f) to (15.85f to 13.20f) to 1,
+            // Floor 2 Chill Lounge (west of billiard table keep-out)
+            (1.90f to 14.80f) to (2.55f to 15.80f) to 2,
+            // Floor 1 Poolside Sun Terrace
+            (17.40f to 7.55f) to (18.45f to 7.65f) to 1,
+            // Floor 2 Skywalk Corridor Lounge
+            (8.05f to 21.80f) to (8.85f to 22.30f) to 2,
+        )
+        val chosen = pairs[pairIndex % pairs.size]
+        val posA = chosen.first.first
+        val posB = chosen.first.second
+        val floor = chosen.second
+        return if (!isSecond) {
+            ChatSpot(posA.first, posA.second, floor, posB.first, posB.second)
+        } else {
+            ChatSpot(posB.first, posB.second, floor, posA.first, posA.second)
+        }
     }
 
     fun restRoomBedFor(slotId: Int): SleepSpot {
@@ -171,7 +218,7 @@ object OfficeFloorPlan {
         return SleepSpot(
             x = bx + 0.29f,
             y = by + 0.57f,
-            z = L2_Z + 0.16f + 0.20f,
+            z = L2_Z + SLAB_H + 0.20f,
             alongY = true,
         )
     }
@@ -642,7 +689,8 @@ fun DrawScope.drawSwimmingCharacter(
 }
 
 /**
- * FLOOR 2 (Back Elevated Deep Wing, X = 0.0..6.8, Y = 0.0..15.6, NO ROOF!)
+ * FLOOR 2 (Back Elevated Spacious Wing, X = 0.0..9.6, Y = 0.0..25.6, NO ROOF!)
+ * Every room is generously separated by 1.3u open hallways + an airy 2.0u Skywalk balcony along X=7.4..9.6!
  */
 fun DrawScope.drawFloor2(
     cam: IsoCamera,
@@ -652,53 +700,63 @@ fun DrawScope.drawFloor2(
     renderChar: (SimCharacter) -> Unit,
 ) {
     val z = OfficeFloorPlan.L2_Z
-    val top = z + 0.16f
+    val top = z + OfficeFloorPlan.SLAB_H
     val h = OfficeFloorPlan.WALL_H
 
-    drawIsoBeveledSlab(cam, 0f, 0f, z, 6.8f, OfficeFloorPlan.BASE_D, 0.16f, Color(0xFFFAF9F7), Color(0xFFE5E4DE), Color(0xFFCCCBC4), drawOverhangAo = true)
-    drawIsoGlassPartition(cam, 6.78f, 11.4f, top, 0f, 4.18f, 0.58f, isAlongX = false, tint = Color(0x36CBE5F7))
-    drawIsoGlassPartition(cam, 6.78f, 7.6f, top, 0f, 3.8f, 0.58f, isAlongX = false, tint = Color(0x36CBE5F7))
-    drawIsoGlassPartition(cam, 6.78f, 3.8f, top, 0f, 3.8f, 0.58f, isAlongX = false, tint = Color(0x36CBE5F7))
-    drawIsoGlassPartition(cam, 6.78f, 0.0f, top, 0f, 3.8f, 0.58f, isAlongX = false, tint = Color(0x36CBE5F7))
+    // Floor 2 elevated slab + open skywalk glass railings along X = 9.56f
+    drawIsoBeveledSlab(cam, 0f, 0f, z, 9.6f, OfficeFloorPlan.BASE_D, OfficeFloorPlan.SLAB_H, Color(0xFFFAF9F7), Color(0xFFE5E4DE), Color(0xFFCCCBC4), drawOverhangAo = true)
+    listOf(0.2f to 5.4f, 5.8f to 6.0f, 12.2f to 6.2f, 18.8f to 6.6f).forEach { (ry, rlen) ->
+        drawIsoGlassPartition(cam, 9.56f, ry, top, 0f, rlen, 0.64f, isAlongX = false, tint = Color(0x36CBE5F7))
+    }
 
-    drawIsoBox(cam, 0.18f, 11.45f, top, 6.52f, 4.02f, 0.02f, if (selectedZone == OfficeZone.MUSIK) Color(0xFFFFF4EB) else Color(0xFFFCFCFD), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 0.18f, 7.65f, top, 6.52f, 3.75f, 0.02f, if (selectedZone == OfficeZone.CHILL) Color(0xFFECFDF5) else Color(0xFFF6EFE6), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 0.18f, 3.85f, top, 6.52f, 3.75f, 0.02f, Color(0xFFECFDF5), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 0.18f, 0.15f, top, 6.52f, 3.65f, 0.02f, if (selectedZone == OfficeZone.GAME) Color(0xFFF3EFFE) else Color(0xFFF6F4FD), drawLeft = false, drawRight = false)
+    // Open Skywalk & Cross-Corridor warm stone walkway floor accents separating every room!
+    drawIsoBox(cam, 7.5f, 0.15f, top, 1.95f, OfficeFloorPlan.BASE_D - 0.30f, 0.015f, Color(0xFFF3EFE8), drawLeft = false, drawRight = false)
+    listOf(4.95f, 11.85f, 18.55f).forEach { cy ->
+        drawIsoBox(cam, 0.2f, cy, top, 7.35f, 1.05f, 0.016f, Color(0xFFF1ECE3), drawLeft = false, drawRight = false)
+        drawIndoorPlant(cam, 8.55f, cy + 0.50f, top + 0.02f, scale = 0.85f)
+    }
 
-    drawIsoWallBackRight(cam, 0f, 11.4f, top, 4.2f, h, Color(0xFFF7F7F8)) // STUDIO MUSIK
-    drawIsoWallBackRight(cam, 0f, 7.6f, top, 3.8f, h, Color(0xFFFBD8C3))  // CHILL & BILLIARD
-    drawIsoWallBackRight(cam, 0f, 3.8f, top, 3.8f, h, Color(0xFFCBF2DC))  // RUANG ISTIRAHAT
-    drawIsoWallBackRight(cam, 0f, 0.0f, top, 3.8f, h, Color(0xFFE8DFFD))  // GAME & CINEMA
+    // Distinct well-spaced Room Floor Pads (X = 0.20..7.40) with clear 1.3u corridor gaps between rooms!
+    drawIsoBox(cam, 0.20f, 19.70f, top, 7.20f, 5.70f, 0.022f, if (selectedZone == OfficeZone.MUSIK) Color(0xFFFFF4EB) else Color(0xFFFCFCFD), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 0.20f, 13.00f, top, 7.20f, 5.40f, 0.022f, if (selectedZone == OfficeZone.CHILL) Color(0xFFECFDF5) else Color(0xFFF6EFE6), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 0.20f, 6.10f, top, 7.20f, 5.60f, 0.022f, Color(0xFFECFDF5), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 0.20f, 0.20f, top, 7.20f, 4.60f, 0.022f, if (selectedZone == OfficeZone.GAME) Color(0xFFF3EFFE) else Color(0xFFF6F4FD), drawLeft = false, drawRight = false)
 
-    drawIsoWallBackLeft(cam, 0.16f, 11.38f, top, 6.50f, h * 0.72f, Color(0xFFEBE8E4), thickness = 0.08f)
-    drawIsoWallBackLeft(cam, 0.16f, 7.58f, top, 6.50f, h * 0.72f, Color(0xFFE7EDE8), thickness = 0.08f)
-    drawIsoWallBackLeft(cam, 0.16f, 3.78f, top, 6.50f, h * 0.72f, Color(0xFFE8E2F4), thickness = 0.08f)
+    // Back wall segments (gapped cleanly at corridors so rooms breathe!)
+    drawIsoWallBackRight(cam, 0f, 19.6f, top, 6.0f, h, Color(0xFFF7F7F8)) // STUDIO MUSIK
+    drawIsoWallBackRight(cam, 0f, 12.9f, top, 5.6f, h, Color(0xFFFBD8C3)) // CHILL & BILLIARD
+    drawIsoWallBackRight(cam, 0f, 6.0f, top, 5.8f, h, Color(0xFFCBF2DC))  // RUANG ISTIRAHAT
+    drawIsoWallBackRight(cam, 0f, 0.0f, top, 4.9f, h, Color(0xFFE8DFFD))  // GAME & CINEMA
 
-    drawIsoWallBannerText(cam, 0.22f, 13.5f, top + 0.92f, "STUDIO MUSIK", Color(0xFFEA580C), isLeftWall = false, sizeFactor = 0.21f)
-    drawIsoWallBannerText(cam, 0.22f, 9.5f, top + 0.92f, "CHILL & BILLIARD", Color(0xFF059669), isLeftWall = false, sizeFactor = 0.20f)
-    drawIsoWallBannerText(cam, 0.22f, 5.7f, top + 0.92f, "RUANG ISTIRAHAT", Color(0xFF0F766E), isLeftWall = false, sizeFactor = 0.20f)
-    drawIsoWallBannerText(cam, 0.22f, 1.9f, top + 0.92f, "GAME & CINEMA", Color(0xFF6D28D9), isLeftWall = false, sizeFactor = 0.20f)
+    // Low corridor-side partial partition walls with wide doorways on X = 5.6..7.4
+    drawIsoWallBackLeft(cam, 0.20f, 19.66f, top, 5.40f, h * 0.62f, Color(0xFFEBE8E4), thickness = 0.09f)
+    drawIsoWallBackLeft(cam, 0.20f, 12.96f, top, 5.40f, h * 0.62f, Color(0xFFE7EDE8), thickness = 0.09f)
+    drawIsoWallBackLeft(cam, 0.20f, 6.06f, top, 5.40f, h * 0.62f, Color(0xFFE8E2F4), thickness = 0.09f)
 
-    // --- 1. STUDIO MUSIK (PC Editing Desk + Audio Console + Lounge Sofa!) ---
-    drawIsoBookshelf(cam, 0.20f, 11.9f, top + 0.02f, length = 2.0f, height = 1.05f, isAlongX = false)
-    drawWallDisplay(cam, 0.18f, 13.2f, top + 0.42f, width = 1.4f, height = 0.52f, bgColor = Color(0xFF1E293B), accentColor = Color(0xFFF97316), timeSec = timeSec)
-    drawPcWorkstation(cam, 1.65f, 11.95f, top + 0.02f, facingRight = false, screenColor = Color(0xFFFB923C), accentRgb = Color(0xFFEA580C))
-    drawPcWorkstation(cam, 3.60f, 11.95f, top + 0.02f, facingRight = false, screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFFF97316))
-    drawIsoSofa(cam, 4.35f, 14.35f, top + 0.02f, 1.85f, 0.72f, Color(0xFFEA580C), backSide = "SOUTH")
-    drawIndoorPlant(cam, 6.0f, 14.9f, top + 0.02f, scale = 0.85f)
+    drawIsoWallBannerText(cam, 0.24f, 22.6f, top + 1.12f, "STUDIO MUSIK", Color(0xFFEA580C), isLeftWall = false, sizeFactor = 0.22f)
+    drawIsoWallBannerText(cam, 0.24f, 15.7f, top + 1.12f, "CHILL & BILLIARD", Color(0xFF059669), isLeftWall = false, sizeFactor = 0.21f)
+    drawIsoWallBannerText(cam, 0.24f, 8.9f, top + 1.12f, "RUANG ISTIRAHAT", Color(0xFF0F766E), isLeftWall = false, sizeFactor = 0.21f)
+    drawIsoWallBannerText(cam, 0.24f, 2.5f, top + 1.12f, "GAME & CINEMA", Color(0xFF6D28D9), isLeftWall = false, sizeFactor = 0.21f)
 
-    // --- 2. CHILL & BILLIARD (Rug + Sofas + Depth-Sorted Billiard Table!) ---
-    drawIsoAreaRug(cam, 1.60f, 8.15f, top + 0.02f, 4.40f, 2.75f, Color(0xFFE7DFD3), Color(0xFFD0C4B2))
-    drawIsoSofa(cam, 0.55f, 8.20f, top + 0.02f, 0.72f, 2.35f, Color(0xFF334155), backSide = "WEST")
-    drawIsoBox(cam, 5.55f, 7.88f, top + 0.02f, 0.92f, 0.42f, 0.65f, Color(0xFF64748B), Color(0xFF475569), Color(0xFF334155))
-    drawCircle(Color(0xFFEF4444).copy(alpha = cam.alpha), radius = (cam.unit * 0.22f).coerceAtLeast(5f), center = cam.project(0.24f, 10.65f, top + 0.72f))
-    drawCircle(Color.White.copy(alpha = cam.alpha), radius = (cam.unit * 0.14f).coerceAtLeast(3.5f), center = cam.project(0.24f, 10.65f, top + 0.72f))
-    drawCircle(Color(0xFF0F172A).copy(alpha = cam.alpha), radius = (cam.unit * 0.06f).coerceAtLeast(1.8f), center = cam.project(0.24f, 10.65f, top + 0.72f))
-    drawIndoorPlant(cam, 6.0f, 10.9f, top + 0.02f, scale = 0.85f)
+    // --- 1. STUDIO MUSIK (Y = 19.7..25.4) ---
+    drawIsoBookshelf(cam, 0.24f, 20.1f, top + 0.02f, length = 2.6f, height = 1.15f, isAlongX = false)
+    drawWallDisplay(cam, 0.22f, 23.0f, top + 0.46f, width = 1.8f, height = 0.62f, bgColor = Color(0xFF1E293B), accentColor = Color(0xFFF97316), timeSec = timeSec)
+    drawPcWorkstation(cam, 1.80f, 20.45f, top + 0.02f, facingRight = false, screenColor = Color(0xFFFB923C), accentRgb = Color(0xFFEA580C))
+    drawPcWorkstation(cam, 4.15f, 20.45f, top + 0.02f, facingRight = false, screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFFF97316))
+    drawIsoSofa(cam, 4.85f, 23.85f, top + 0.02f, 2.15f, 0.78f, Color(0xFFEA580C), backSide = "SOUTH")
+    drawIndoorPlant(cam, 7.65f, 24.7f, top + 0.02f, scale = 0.92f)
 
-    // --- 3. RUANG ISTIRAHAT (ONLY 10 BEDS IN THE ENTIRE BUILDING!) ---
-    drawWallDisplay(cam, 0.18f, 4.9f, top + 0.42f, width = 1.6f, height = 0.56f, bgColor = Color(0xFF0F766E), accentColor = Color(0xFF5EEAD4), timeSec = timeSec)
+    // --- 2. CHILL & BILLIARD (Y = 13.0..18.4) ---
+    drawIsoAreaRug(cam, 2.35f, 13.65f, top + 0.02f, 4.45f, 4.05f, Color(0xFFE7DFD3), Color(0xFFD0C4B2))
+    drawIsoSofa(cam, 0.62f, 14.25f, top + 0.02f, 0.82f, 2.85f, Color(0xFF334155), backSide = "WEST")
+    drawIsoBox(cam, 6.05f, 13.35f, top + 0.02f, 1.15f, 0.46f, 0.72f, Color(0xFF64748B), Color(0xFF475569), Color(0xFF334155))
+    drawCircle(Color(0xFFEF4444).copy(alpha = cam.alpha), radius = (cam.unit * 0.24f).coerceAtLeast(5f), center = cam.project(0.28f, 17.5f, top + 0.85f))
+    drawCircle(Color.White.copy(alpha = cam.alpha), radius = (cam.unit * 0.15f).coerceAtLeast(3.5f), center = cam.project(0.28f, 17.5f, top + 0.85f))
+    drawCircle(Color(0xFF0F172A).copy(alpha = cam.alpha), radius = (cam.unit * 0.07f).coerceAtLeast(1.8f), center = cam.project(0.28f, 17.5f, top + 0.85f))
+    drawIndoorPlant(cam, 7.65f, 17.8f, top + 0.02f, scale = 0.92f)
+
+    // --- 3. RUANG ISTIRAHAT (Y = 6.1..11.7, ONLY 10 BEDS IN THE ENTIRE BUILDING!) ---
+    drawWallDisplay(cam, 0.22f, 8.0f, top + 0.48f, width = 2.0f, height = 0.64f, bgColor = Color(0xFF0F766E), accentColor = Color(0xFF5EEAD4), timeSec = timeSec)
     val blanketPalette = listOf(Color(0xFF6366F1), Color(0xFF0D9488), Color(0xFFEC4899), Color(0xFF0EA5E9), Color(0xFFF59E0B))
     OfficeFloorPlan.restRoomBedCoords.forEachIndexed { idx, (bx, by) ->
         drawIsoDaybed(
@@ -706,15 +764,15 @@ fun DrawScope.drawFloor2(
             frameColor = Color(0xFF8C6340), accentColor = blanketPalette[idx % blanketPalette.size], isCapsulePod = idx < 5,
         )
     }
-    drawIndoorPlant(cam, 6.15f, 4.25f, top + 0.02f, scale = 0.78f)
+    drawIndoorPlant(cam, 7.65f, 6.75f, top + 0.02f, scale = 0.88f)
 
-    // --- 4. GAME & CINEMA (3 RGB Gaming PC Workstations + Plush Cinema Sofa!) ---
-    drawWallDisplay(cam, 0.18f, 1.0f, top + 0.34f, width = 2.0f, height = 0.78f, bgColor = Color(0xFF3B0764), accentColor = Color(0xFFC084FC), timeSec = timeSec)
-    drawPcWorkstation(cam, 1.40f, 0.36f, top + 0.02f, facingRight = false, deskColor = Color(0xFF1E293B), screenColor = Color(0xFFA855F7), accentRgb = Color(0xFFC084FC))
-    drawPcWorkstation(cam, 3.05f, 0.36f, top + 0.02f, facingRight = false, deskColor = Color(0xFF1E293B), screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFFA855F7))
-    drawPcWorkstation(cam, 4.70f, 0.36f, top + 0.02f, facingRight = false, deskColor = Color(0xFF1E293B), screenColor = Color(0xFFEC4899), accentRgb = Color(0xFF38BDF8))
-    drawIsoSofa(cam, 2.35f, 2.55f, top + 0.02f, 2.25f, 0.72f, Color(0xFF6D28D9), backSide = "SOUTH")
-    drawIndoorPlant(cam, 6.0f, 3.2f, top + 0.02f, scale = 0.82f)
+    // --- 4. GAME & CINEMA (Y = 0.2..4.8) ---
+    drawWallDisplay(cam, 0.22f, 1.3f, top + 0.42f, width = 2.4f, height = 0.88f, bgColor = Color(0xFF3B0764), accentColor = Color(0xFFC084FC), timeSec = timeSec)
+    drawPcWorkstation(cam, 1.45f, 0.55f, top + 0.02f, facingRight = false, deskColor = Color(0xFF1E293B), screenColor = Color(0xFFA855F7), accentRgb = Color(0xFFC084FC))
+    drawPcWorkstation(cam, 3.55f, 0.55f, top + 0.02f, facingRight = false, deskColor = Color(0xFF1E293B), screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFFA855F7))
+    drawPcWorkstation(cam, 5.65f, 0.55f, top + 0.02f, facingRight = false, deskColor = Color(0xFF1E293B), screenColor = Color(0xFFEC4899), accentRgb = Color(0xFF38BDF8))
+    drawIsoSofa(cam, 2.75f, 3.45f, top + 0.02f, 2.85f, 0.78f, Color(0xFF6D28D9), backSide = "SOUTH")
+    drawIndoorPlant(cam, 7.65f, 4.15f, top + 0.02f, scale = 0.88f)
 
     // True painter's algorithm depth sort between Floor 2 characters AND the Billiard Table!
     val tableDepth = cam.depthOf(OfficeFloorPlan.BILLIARD_CENTER_X, OfficeFloorPlan.BILLIARD_CENTER_Y)
@@ -728,7 +786,9 @@ fun DrawScope.drawFloor2(
 }
 
 /**
- * FLOOR 1 (Sprawling Wide Ground Floor, X = 6.8..13.2, Y = 0.0..15.6, NO ROOF!)
+ * FLOOR 1 (Spacious Ground Floor, X = 9.6..21.6, Y = 0.0..25.6, NO ROOF!)
+ * Divided into Back Wing (X=9.85..14.4), Wide Central Atrium Boulevard (X=14.5..16.3), and Front Wing (X=16.3..21.4)
+ * with generous 1.3-1.4u open hallways between EVERY room!
  */
 fun DrawScope.drawFloor1(
     cam: IsoCamera,
@@ -739,151 +799,282 @@ fun DrawScope.drawFloor1(
     renderChar: (SimCharacter) -> Unit,
 ) {
     val z = OfficeFloorPlan.L1_Z
-    val top = z + 0.16f
+    val top = z + OfficeFloorPlan.SLAB_H
     val h = OfficeFloorPlan.WALL_H
 
-    drawIsoBeveledSlab(cam, 6.8f, 0f, z, 6.4f, OfficeFloorPlan.BASE_D, 0.16f, Color(0xFFFBFAF8), Color(0xFFE6E4DE), Color(0xFFCECCC4), drawOverhangAo = false)
+    drawIsoBeveledSlab(cam, 9.6f, 0f, z, 12.0f, OfficeFloorPlan.BASE_D, OfficeFloorPlan.SLAB_H, Color(0xFFFBFAF8), Color(0xFFE6E4DE), Color(0xFFCECCC4), drawOverhangAo = false)
 
-    drawIsoBox(cam, 6.85f, 10.6f, top, 2.95f, 4.95f, 0.02f, if (selectedZone == OfficeZone.COMMAND) Color(0xFFE9EFFF) else Color(0xFFF6F8FC), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 6.85f, 7.4f, top, 2.95f, 3.2f, 0.02f, Color(0xFFFAF6F0), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 6.85f, 3.6f, top, 2.95f, 3.8f, 0.02f, if (selectedZone == OfficeZone.KERJA) Color(0xFFECF4FF) else Color(0xFFF7FAFF), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 6.85f, 0.05f, top, 2.95f, 3.55f, 0.02f, Color(0xFFF1FBF6), drawLeft = false, drawRight = false)
+    // Wide Central Atrium Boulevard & Cross-Corridors so rooms NEVER feel squished together
+    drawIsoBox(cam, 14.55f, 0.15f, top, 1.65f, OfficeFloorPlan.BASE_D - 0.30f, 0.015f, Color(0xFFF3EFE6), drawLeft = false, drawRight = false)
+    listOf(4.95f, 10.75f, 16.75f).forEach { cy ->
+        drawIsoBox(cam, 9.85f, cy, top, 4.65f, 1.05f, 0.015f, Color(0xFFF0ECE3), drawLeft = false, drawRight = false)
+    }
+    listOf(8.95f, 16.75f).forEach { cy ->
+        drawIsoBox(cam, 16.35f, cy, top, 5.05f, 1.15f, 0.015f, Color(0xFFF0ECE3), drawLeft = false, drawRight = false)
+    }
 
-    drawIsoBox(cam, 9.8f, 9.8f, top, 3.35f, 5.75f, 0.02f, if (selectedZone == OfficeZone.KAFE) Color(0xFFFFF3E6) else Color(0xFFFAF3EA), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 9.8f, 5.4f, top, 3.35f, 4.4f, 0.02f, if (selectedZone == OfficeZone.LOBBY) Color(0xFFFBF3E4) else Color(0xFFF4ECDD), drawLeft = false, drawRight = false)
-    drawIsoBox(cam, 9.8f, 0.05f, top, 3.35f, 5.35f, 0.02f, Color(0xFFF2F6F8), drawLeft = false, drawRight = false)
+    // Back Wing Distinct Room Floor Pads (X = 9.85..14.40)
+    drawIsoBox(cam, 9.85f, 17.90f, top, 4.55f, 7.50f, 0.022f, if (selectedZone == OfficeZone.COMMAND) Color(0xFFE9EFFF) else Color(0xFFF6F8FC), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 9.85f, 11.90f, top, 4.55f, 4.70f, 0.022f, if (selectedZone == OfficeZone.TOILET) Color(0xFFE0F2FE) else Color(0xFFFAF6F0), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 9.85f, 6.10f, top, 4.55f, 4.50f, 0.022f, if (selectedZone == OfficeZone.KERJA) Color(0xFFECF4FF) else Color(0xFFF7FAFF), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 9.85f, 0.20f, top, 4.55f, 4.60f, 0.022f, Color(0xFFF1FBF6), drawLeft = false, drawRight = false)
 
-    drawIsoWallBackRight(cam, 6.78f, 10.6f, top, 5.0f, h, Color(0xFF161D70)) // COMMAND CENTER
-    drawIsoWallBackRight(cam, 6.78f, 7.4f, top, 3.2f, h, Color(0xFFF7F0E8))  // MUSENG HQ
-    drawIsoWallBackRight(cam, 6.78f, 3.6f, top, 3.8f, h, Color(0xFFDCE6FF))  // RUANG KERJA
-    drawIsoWallBackRight(cam, 6.78f, 0.0f, top, 3.6f, h, Color(0xFFD1F4E2))  // SERVER LAB
+    // Front Wing Distinct Room Floor Pads (X = 16.35..21.40)
+    drawIsoBox(cam, 16.35f, 18.00f, top, 5.05f, 7.40f, 0.022f, if (selectedZone == OfficeZone.KAFE) Color(0xFFFFF3E6) else Color(0xFFFAF3EA), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 16.35f, 10.20f, top, 5.05f, 6.40f, 0.022f, if (selectedZone == OfficeZone.LOBBY) Color(0xFFFBF3E4) else Color(0xFFF4ECDD), drawLeft = false, drawRight = false)
+    drawIsoBox(cam, 16.35f, 0.20f, top, 5.05f, 8.60f, 0.022f, Color(0xFFF2F6F8), drawLeft = false, drawRight = false)
 
-    drawIsoWallBannerText(cam, 6.98f, 13.1f, top + 0.94f, "COMMAND CENTER", Color.White, isLeftWall = false, sizeFactor = 0.22f)
-    drawIsoWallBannerText(cam, 6.98f, 9.0f, top + 0.94f, "MUSENG HQ", Color(0xFFDC2626), isLeftWall = false, sizeFactor = 0.22f)
-    drawIsoWallBannerText(cam, 6.98f, 5.5f, top + 0.94f, "RUANG KERJA", Color(0xFF2563EB), isLeftWall = false, sizeFactor = 0.20f)
-    drawIsoWallBannerText(cam, 6.98f, 1.8f, top + 0.94f, "SERVER LAB", Color(0xFF059669), isLeftWall = false, sizeFactor = 0.20f)
+    // Back Wing Rear Walls (gapped cleanly at open corridors!)
+    drawIsoWallBackRight(cam, 9.58f, 17.8f, top, 7.8f, h, Color(0xFF161D70)) // COMMAND CENTER
+    drawIsoWallBackRight(cam, 9.58f, 11.8f, top, 4.9f, h, Color(0xFFF7F0E8)) // MUSENG HQ / STAIRS
+    drawIsoWallBackRight(cam, 9.58f, 6.0f, top, 4.7f, h, Color(0xFFDCE6FF))  // RUANG KERJA
+    drawIsoWallBackRight(cam, 9.58f, 0.0f, top, 4.9f, h, Color(0xFFD1F4E2))  // SERVER LAB
 
-    drawWallDisplay(cam, 6.94f, 11.4f, top + 0.22f, width = 3.2f, height = 0.62f, bgColor = Color(0xFF0F1752), accentColor = Color(0xFF38BDF8), timeSec = timeSec)
-    drawWallDisplay(cam, 6.94f, 8.2f, top + 0.34f, width = 1.4f, height = 0.56f, bgColor = Color(0xFF831843), accentColor = Color(0xFFF472B6), timeSec = timeSec)
+    drawIsoWallBannerText(cam, 9.80f, 21.7f, top + 1.15f, "COMMAND CENTER", Color.White, isLeftWall = false, sizeFactor = 0.23f)
+    drawIsoWallBannerText(cam, 9.80f, 14.2f, top + 1.15f, "MUSENG HQ", Color(0xFFDC2626), isLeftWall = false, sizeFactor = 0.22f)
+    drawIsoWallBannerText(cam, 9.80f, 8.3f, top + 1.15f, "RUANG KERJA", Color(0xFF2563EB), isLeftWall = false, sizeFactor = 0.21f)
+    drawIsoWallBannerText(cam, 9.80f, 2.5f, top + 1.15f, "SERVER LAB", Color(0xFF059669), isLeftWall = false, sizeFactor = 0.21f)
 
-    drawIsoStaircase(cam, 6.92f, 7.45f, top, OfficeFloorPlan.L2_Z + 0.16f, 0.72f, 2.65f, steps = 8, alongX = false, reverse = true)
+    drawWallDisplay(cam, 9.74f, 19.3f, top + 0.30f, width = 4.5f, height = 0.72f, bgColor = Color(0xFF0F1752), accentColor = Color(0xFF38BDF8), timeSec = timeSec)
+    drawWallDisplay(cam, 9.74f, 13.0f, top + 0.42f, width = 2.0f, height = 0.66f, bgColor = Color(0xFF831843), accentColor = Color(0xFFF472B6), timeSec = timeSec)
 
-    // --- COMMAND CENTER: 3 full dual-monitor PC workstations + Royal Navy Lounge Sofa! ---
-    drawPcWorkstation(cam, 7.16f, 14.10f, top + 0.02f, facingRight = true, screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFF6366F1))
-    drawPcWorkstation(cam, 7.16f, 12.60f, top + 0.02f, facingRight = true, screenColor = Color(0xFF60A5FA), accentRgb = Color(0xFF38BDF8))
-    drawPcWorkstation(cam, 7.16f, 11.10f, top + 0.02f, facingRight = true, screenColor = Color(0xFF818CF8), accentRgb = Color(0xFF10B981))
-    drawIsoSofa(cam, 8.85f, 13.45f, top + 0.02f, 0.68f, 1.85f, Color(0xFF1E3A8A), backSide = "EAST")
+    // Staircase up to Floor 2 Skywalk (cleanly separated from Kamar Mandi!)
+    drawIsoStaircase(cam, 9.85f, 12.05f, top, OfficeFloorPlan.L2_Z + OfficeFloorPlan.SLAB_H, 0.95f, 3.15f, steps = 10, alongX = false, reverse = true)
 
-    // --- RUANG KERJA: 2 full dual-monitor PC workstations + Cozy Teal Sofa + Bookshelf! ---
-    drawIsoBookshelf(cam, 6.98f, 3.72f, top + 0.02f, length = 1.15f, height = 1.02f, isAlongX = false)
-    drawPcWorkstation(cam, 7.16f, 5.95f, top + 0.02f, facingRight = true, screenColor = Color(0xFF14B8A6), accentRgb = Color(0xFF0EA5E9))
-    drawPcWorkstation(cam, 7.16f, 4.70f, top + 0.02f, facingRight = true, screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFF14B8A6))
-    drawIsoSofa(cam, 8.85f, 4.10f, top + 0.02f, 0.68f, 1.75f, Color(0xFF0F766E), backSide = "EAST")
+    // --- KAMAR MANDI / TOILET (Spacious standalone restroom X=11.20..14.40, Y=11.95..16.55) ---
+    drawToiletRoom(cam, top + 0.02f, selectedZone == OfficeZone.TOILET, timeSec)
 
-    // --- SERVER LAB: 4 black server racks + Sysadmin PC Workstation! ---
+    // --- COMMAND CENTER (Y = 17.9..25.4): 3 full dual-monitor PC workstations + Royal Navy Lounge Sofa! ---
+    drawPcWorkstation(cam, 10.25f, 23.2f, top + 0.02f, facingRight = true, screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFF6366F1))
+    drawPcWorkstation(cam, 10.25f, 21.0f, top + 0.02f, facingRight = true, screenColor = Color(0xFF60A5FA), accentRgb = Color(0xFF38BDF8))
+    drawPcWorkstation(cam, 10.25f, 18.8f, top + 0.02f, facingRight = true, screenColor = Color(0xFF818CF8), accentRgb = Color(0xFF10B981))
+    drawIsoSofa(cam, 13.10f, 21.6f, top + 0.02f, 0.78f, 2.55f, Color(0xFF1E3A8A), backSide = "EAST")
+
+    // --- RUANG KERJA (Y = 6.1..10.6): Bookshelf + 2 PC Workstations + Cozy Teal Sofa! ---
+    drawIsoBookshelf(cam, 9.88f, 6.25f, top + 0.02f, length = 1.45f, height = 1.12f, isAlongX = false)
+    drawPcWorkstation(cam, 10.25f, 8.95f, top + 0.02f, facingRight = true, screenColor = Color(0xFF14B8A6), accentRgb = Color(0xFF0EA5E9))
+    drawPcWorkstation(cam, 10.25f, 7.20f, top + 0.02f, facingRight = true, screenColor = Color(0xFF38BDF8), accentRgb = Color(0xFF14B8A6))
+    drawIsoSofa(cam, 13.10f, 7.35f, top + 0.02f, 0.78f, 2.25f, Color(0xFF0F766E), backSide = "EAST")
+
+    // --- SERVER LAB (Y = 0.2..4.8): 4 black server racks + Sysadmin PC Workstation! ---
     for (r in 0..3) {
-        drawIsoServerRack(cam, 7.12f, 0.42f + r * 0.68f, top + 0.02f, blinkTick = timeSec, seed = r)
+        drawIsoServerRack(cam, 10.05f, 0.65f + r * 0.96f, top + 0.02f, blinkTick = timeSec, seed = r)
     }
-    drawPcWorkstation(cam, 8.35f, 1.15f, top + 0.02f, facingRight = true, deskColor = Color(0xFFE2E8F0), screenColor = Color(0xFF10B981), accentRgb = Color(0xFF10B981))
+    drawPcWorkstation(cam, 12.15f, 1.85f, top + 0.02f, facingRight = true, deskColor = Color(0xFFE2E8F0), screenColor = Color(0xFF10B981), accentRgb = Color(0xFF10B981))
 
-    // --- Low dividers separating back & front bands ---
-    drawIsoWallBackRight(cam, 9.75f, 9.8f, top, 5.75f, h * 0.48f, Color(0xFFFAD3BA))
-    drawIsoAcousticSlats(cam, 9.85f, 5.5f, top, length = 4.2f, height = h * 0.52f, isLeftWall = false, slatColor = Color(0xFFDDA96C), spacing = 0.22f)
+    // --- Low dividers framing ONLY the side bands along the Central Atrium (corridors remain wide open!) ---
+    drawIsoWallBackRight(cam, 16.24f, 18.1f, top, 7.2f, h * 0.44f, Color(0xFFFAD3BA))
+    drawIsoAcousticSlats(cam, 16.28f, 10.4f, top, length = 5.8f, height = h * 0.46f, isLeftWall = false, slatColor = Color(0xFFDDA96C), spacing = 0.28f)
+    drawIndoorPlant(cam, 15.35f, 5.45f, top + 0.02f, scale = 0.92f)
+    drawIndoorPlant(cam, 15.35f, 17.25f, top + 0.02f, scale = 0.92f)
 
-    // --- KAFE LOUNGE: Steaming Espresso Bar + Caramel Lounge Sofa + Cafe Tables! ---
-    drawIsoBox(cam, 10.25f, 13.4f, top + 0.02f, 0.72f, 1.85f, 0.52f, Color(0xFFE7D3B7), Color(0xFFB4814E), Color(0xFF8C5A34), Color(0x220F172A))
-    drawIsoBox(cam, 10.40f, 13.8f, top + 0.54f, 0.42f, 0.52f, 0.36f, Color(0xFF334155), Color(0xFF1E293B), Color(0xFF0F172A))
-    drawIsoBox(cam, 10.45f, 14.5f, top + 0.54f, 0.14f, 0.14f, 0.10f, Color(0xFFF8FAFC))
-    drawCoffeeSteam(cam, 10.60f, 14.08f, top + 0.90f, timeSec)
-    drawCoffeeSteam(cam, 10.52f, 14.56f, top + 0.68f, timeSec + 0.4f)
-    drawIsoSofa(cam, 10.02f, 11.20f, top + 0.02f, 0.68f, 1.75f, Color(0xFFB45309), backSide = "WEST")
-    drawIsoCafeTable(cam, 12.1f, 14.3f, top + 0.02f, Color(0xFF475569))
-    drawIsoCafeTable(cam, 11.6f, 12.2f, top + 0.02f, Color(0xFF334155))
-    drawIsoCafeTable(cam, 12.3f, 10.9f, top + 0.02f, Color(0xFF475569))
-    drawIndoorPlant(cam, 12.7f, 15.1f, top + 0.02f, scale = 0.85f)
+    // --- KAFE LOUNGE (Y = 18.0..25.4): Steaming Espresso Bar + Caramel Lounge Sofa + Cafe Tables! ---
+    drawIsoBox(cam, 16.85f, 21.85f, top + 0.02f, 0.90f, 2.50f, 0.56f, Color(0xFFE7D3B7), Color(0xFFB4814E), Color(0xFF8C5A34), Color(0x220F172A))
+    drawIsoBox(cam, 17.05f, 22.35f, top + 0.58f, 0.48f, 0.62f, 0.40f, Color(0xFF334155), Color(0xFF1E293B), Color(0xFF0F172A))
+    drawIsoBox(cam, 17.15f, 23.35f, top + 0.58f, 0.16f, 0.16f, 0.12f, Color(0xFFF8FAFC))
+    drawCoffeeSteam(cam, 17.28f, 22.65f, top + 0.98f, timeSec)
+    drawCoffeeSteam(cam, 17.22f, 23.42f, top + 0.74f, timeSec + 0.4f)
+    drawIsoSofa(cam, 16.65f, 18.65f, top + 0.02f, 0.78f, 2.20f, Color(0xFFB45309), backSide = "WEST")
+    drawIsoCafeTable(cam, 19.65f, 23.85f, top + 0.02f, Color(0xFF475569))
+    drawIsoCafeTable(cam, 19.05f, 21.10f, top + 0.02f, Color(0xFF334155))
+    drawIsoCafeTable(cam, 19.85f, 18.95f, top + 0.02f, Color(0xFF475569))
+    drawIndoorPlant(cam, 20.85f, 24.75f, top + 0.02f, scale = 0.92f)
 
-    // --- LOBBY UTAMA: Glass Conference Room + Reception Lounge Sofa! ---
-    drawIsoGlassPartition(cam, 10.05f, 6.2f, top, 2.75f, 0f, 0.68f, isAlongX = true, tint = Color(0x30CBE5F7))
-    drawIsoGlassPartition(cam, 10.05f, 9.0f, top, 2.75f, 0f, 0.68f, isAlongX = true, tint = Color(0x30CBE5F7))
-    drawIsoGlassPartition(cam, 10.05f, 6.2f, top, 0f, 2.8f, 0.68f, isAlongX = false, tint = Color(0x30CBE5F7))
-    drawIsoBox(cam, 10.75f, 6.9f, top + 0.02f, 1.35f, 1.45f, 0.36f, Color(0xFFFFFFFF), Color(0xFFE5E7EB), Color(0xFFD1D5DB), Color(0x220F172A))
+    // --- LOBBY UTAMA (Y = 10.2..16.6): Glass Conference Room + Reception Lounge Sofa! ---
+    drawIsoGlassPartition(cam, 17.00f, 11.75f, top, 3.65f, 0f, 0.76f, isAlongX = true, tint = Color(0x30CBE5F7))
+    drawIsoGlassPartition(cam, 17.00f, 15.55f, top, 3.65f, 0f, 0.76f, isAlongX = true, tint = Color(0x30CBE5F7))
+    drawIsoGlassPartition(cam, 17.00f, 11.75f, top, 0f, 3.80f, 0.76f, isAlongX = false, tint = Color(0x30CBE5F7))
+    drawIsoBox(cam, 18.00f, 12.60f, top + 0.02f, 1.65f, 2.10f, 0.40f, Color(0xFFFFFFFF), Color(0xFFE5E7EB), Color(0xFFD1D5DB), Color(0x220F172A))
     for (ci in 0..2) {
-        drawIsoBox(cam, 10.42f, 7.05f + ci * 0.45f, top + 0.02f, 0.24f, 0.24f, 0.26f, Color(0xFF1E293B))
-        drawIsoBox(cam, 12.18f, 7.05f + ci * 0.45f, top + 0.02f, 0.24f, 0.24f, 0.26f, Color(0xFF1E293B))
+        drawIsoBox(cam, 17.55f, 12.85f + ci * 0.65f, top + 0.02f, 0.28f, 0.28f, 0.28f, Color(0xFF1E293B))
+        drawIsoBox(cam, 19.82f, 12.85f + ci * 0.65f, top + 0.02f, 0.28f, 0.28f, 0.28f, Color(0xFF1E293B))
     }
-    drawIsoSofa(cam, 10.15f, 5.48f, top + 0.02f, 1.80f, 0.62f, Color(0xFF64748B), backSide = "NORTH")
-    drawIndoorPlant(cam, 12.6f, 9.3f, top + 0.02f, scale = 0.85f)
+    drawIsoSofa(cam, 16.95f, 10.45f, top + 0.02f, 2.40f, 0.72f, Color(0xFF64748B), backSide = "NORTH")
+    drawIndoorPlant(cam, 20.85f, 15.95f, top + 0.02f, scale = 0.92f)
 
-    // --- BIG TURQUOISE SWIMMING POOL & SUN DECK ---
+    // --- GRAND TURQUOISE SWIMMING POOL & SUN DECK (Y = 0.2..8.8) ---
     val isRain = weather == WeatherMode.HUJAN || weather == WeatherMode.BADAI
-    val px = 9.95f
-    val py = 0.65f
-    val pdx = 2.60f
-    val pdy = 3.90f
-    drawIsoBox(cam, px - 0.14f, py - 0.14f, top, pdx + 0.28f, pdy + 0.28f, 0.06f, Color(0xFFF3F4F6), Color(0xFFE2E8F0), Color(0xFFCBD5E1))
+    val px = 16.65f
+    val py = 0.85f
+    val pdx = 3.70f
+    val pdy = 5.75f
+    drawIsoBox(cam, px - 0.18f, py - 0.18f, top, pdx + 0.36f, pdy + 0.36f, 0.07f, Color(0xFFF3F4F6), Color(0xFFE2E8F0), Color(0xFFCBD5E1))
     val waterTop = if (isRain) Color(0xFF0E7490) else Color(0xFF06B6D4)
-    drawIsoBox(cam, px, py, top + 0.01f, pdx, pdy, 0.065f, waterTop.mixWith(Color(0xFF67E8F9), 0.30f), Color(0xFF0891B2), Color(0xFF0E7490))
+    drawIsoBox(cam, px, py, top + 0.01f, pdx, pdy, 0.075f, waterTop.mixWith(Color(0xFF67E8F9), 0.30f), Color(0xFF0891B2), Color(0xFF0E7490))
 
-    for (i in 0..4) {
-        val wy = py + 0.45f + i * 0.72f
-        val wave = sin((timeSec * 2.2f + i * 1.1f).toDouble()).toFloat() * 0.24f
-        val a = cam.project(px + 0.35f + abs(wave), wy, top + 0.085f)
-        val b = cam.project(px + pdx - 0.45f - abs(wave) * 0.5f, wy + 0.12f, top + 0.085f)
-        drawLine(Color.White.copy(alpha = (if (cam.isNight) 0.16f else 0.36f) * cam.alpha), a, b, strokeWidth = 2.0f, cap = StrokeCap.Round)
+    for (i in 0..5) {
+        val wy = py + 0.55f + i * 0.94f
+        val wave = sin((timeSec * 2.2f + i * 1.1f).toDouble()).toFloat() * 0.28f
+        val a = cam.project(px + 0.40f + abs(wave), wy, top + 0.095f)
+        val b = cam.project(px + pdx - 0.50f - abs(wave) * 0.5f, wy + 0.15f, top + 0.095f)
+        drawLine(Color.White.copy(alpha = (if (cam.isNight) 0.16f else 0.36f) * cam.alpha), a, b, strokeWidth = 2.2f, cap = StrokeCap.Round)
     }
     if (isRain) {
-        for (i in 0..2) {
-            val rp = (timeSec * 1.4f + i * 0.33f) % 1.0f
-            val rc = cam.project(px + 0.6f + i * 0.65f, py + 0.9f + i * 1.0f, top + 0.085f)
-            val rx = cam.unit * (0.08f + rp * 0.32f)
-            drawOval(Color.White.copy(alpha = (1f - rp) * 0.45f * cam.alpha), topLeft = Offset(rc.x - rx, rc.y - rx * 0.52f), size = Size(rx * 2f, rx * 1.04f), style = Stroke(width = 1.2f))
+        for (i in 0..3) {
+            val rp = (timeSec * 1.4f + i * 0.27f) % 1.0f
+            val rc = cam.project(px + 0.7f + i * 0.72f, py + 1.0f + i * 1.15f, top + 0.095f)
+            val rx = cam.unit * (0.10f + rp * 0.36f)
+            drawOval(Color.White.copy(alpha = (1f - rp) * 0.45f * cam.alpha), topLeft = Offset(rc.x - rx, rc.y - rx * 0.52f), size = Size(rx * 2f, rx * 1.04f), style = Stroke(width = 1.3f))
         }
     }
-    val ladA = cam.project(px + pdx - 0.05f, py + 1.85f, top + 0.08f)
-    val ladB = cam.project(px + pdx - 0.05f, py + 1.85f, top + 0.38f)
-    drawLine(Color(0xFFE2E8F0).applyMood(cam), ladA, ladB, strokeWidth = 2.2f, cap = StrokeCap.Round)
+    val ladA = cam.project(px + pdx - 0.06f, py + 2.65f, top + 0.09f)
+    val ladB = cam.project(px + pdx - 0.06f, py + 2.65f, top + 0.44f)
+    drawLine(Color(0xFFE2E8F0).applyMood(cam), ladA, ladB, strokeWidth = 2.5f, cap = StrokeCap.Round)
 
-    drawIsoLounger(cam, 12.68f, 0.95f, top + 0.02f, Color(0xFF06B6D4))
-    drawIsoUmbrella(cam, 12.45f, 4.78f, top + 0.02f, Color(0xFF0284C7))
+    drawIsoLounger(cam, 20.62f, 1.35f, top + 0.02f, Color(0xFF06B6D4))
+    drawIsoLounger(cam, 20.62f, 3.60f, top + 0.02f, Color(0xFF0284C7))
+    drawIsoUmbrella(cam, 20.20f, 7.45f, top + 0.02f, Color(0xFF0284C7))
 
     chars.sortedBy { cam.depthOf(it.x, it.y) }.forEach { renderChar(it) }
 }
 
 /**
- * Signature slender crystal-clear Glass Elevator Shaft standing cleanly in the atrium between L1 and L2!
+ * Signature slender crystal-clear Glass Elevator Shaft standing cleanly beside the grand staircase between L1 and L2!
  */
 fun DrawScope.drawGlassElevatorShaft(
     cam: IsoCamera,
     timeSec: Float,
     maxFloorZ: Float,
 ) {
-    val ex = 6.95f
-    val ey = 9.95f
-    val ew = 0.78f
-    val ed = 0.78f
-    val shaftTop = maxFloorZ.coerceAtLeast(OfficeFloorPlan.L1_Z + 1.3f)
+    val ex = 9.85f
+    val ey = 15.55f
+    val ew = 0.95f
+    val ed = 0.95f
+    val baseZ = OfficeFloorPlan.L1_Z + OfficeFloorPlan.SLAB_H
+    val shaftTop = maxFloorZ.coerceAtLeast(OfficeFloorPlan.L1_Z + 1.6f)
 
-    drawIsoGlassPartition(cam, ex, ey + ed, 0.16f, ew, 0f, shaftTop - 0.16f, isAlongX = true, tint = Color(0x40CBE5F7))
-    drawIsoGlassPartition(cam, ex + ew, ey, 0.16f, 0f, ed, shaftTop - 0.16f, isAlongX = false, tint = Color(0x40CBE5F7))
+    drawIsoGlassPartition(cam, ex, ey + ed, baseZ, ew, 0f, shaftTop - baseZ, isAlongX = true, tint = Color(0x40CBE5F7))
+    drawIsoGlassPartition(cam, ex + ew, ey, baseZ, 0f, ed, shaftTop - baseZ, isAlongX = false, tint = Color(0x40CBE5F7))
 
     val steel = Color(0xFF64748B).applyMood(cam)
     listOf(ex to ey, ex + ew to ey, ex + ew to ey + ed, ex to ey + ed).forEach { (cx, cy) ->
-        drawLine(steel, cam.project(cx, cy, 0.16f), cam.project(cx, cy, shaftTop), strokeWidth = 1.6f)
+        drawLine(steel, cam.project(cx, cy, baseZ), cam.project(cx, cy, shaftTop), strokeWidth = 1.8f)
     }
 
     val travel = (sin(timeSec * 0.65).toFloat() * 0.5f + 0.5f)
-    val cabZ = 0.20f + travel * (shaftTop - 1.15f).coerceAtLeast(0.1f)
+    val cabZ = baseZ + 0.04f + travel * (shaftTop - 1.35f).coerceAtLeast(0.1f)
     drawIsoBox(
         cam = cam,
-        x = ex + 0.08f, y = ey + 0.08f, z = cabZ,
-        dx = ew - 0.16f, dy = ed - 0.16f, dz = 0.72f,
+        x = ex + 0.09f, y = ey + 0.09f, z = cabZ,
+        dx = ew - 0.18f, dy = ed - 0.18f, dz = 0.88f,
         topColor = Color(0xFFCBD5E1),
         leftColor = Color(0x90E0F2FE),
         rightColor = Color(0x80BAE6FD),
         strokeColor = Color(0xAA475569),
     )
     if (cam.isNight) {
-        val gc = cam.project(ex + ew * 0.5f, ey + ed * 0.5f, cabZ + 0.36f)
-        drawCircle(Color(0xFFFEF08A).copy(alpha = 0.32f * cam.alpha), radius = cam.unit * 0.65f, center = gc)
+        val gc = cam.project(ex + ew * 0.5f, ey + ed * 0.5f, cabZ + 0.44f)
+        drawCircle(Color(0xFFFEF08A).copy(alpha = 0.34f * cam.alpha), radius = cam.unit * 0.72f, center = gc)
     }
 }
+
+/**
+ * Spacious standalone Kamar Mandi / Toilet (X = 11.20..14.40, Y = 11.95..16.55) with breathing gap from stairs & Atrium:
+ * - Pale aqua ceramic mosaic floor tiles
+ * - Two roomy private stalls with porcelain toilets, tanks & translucent doors
+ * - Double quartz vanity sink counter with chrome faucets & glowing mirror
+ */
+private fun DrawScope.drawToiletRoom(
+    cam: IsoCamera,
+    z: Float,
+    isHighlighted: Boolean,
+    timeSec: Float,
+) {
+    val rx = 11.20f
+    val ry = 11.95f
+    val rw = 3.20f
+    val rd = 4.60f
+
+    // Clean ceramic floor pad with crisp aqua mosaic accents
+    val tileLight = if (isHighlighted) Color(0xFFE0F7FA) else Color(0xFFF0FDFA)
+    val tileAlt = if (isHighlighted) Color(0xFFBAE6FD) else Color(0xFFD5F3EF)
+    drawIsoBox(cam, rx, ry, z, rw, rd, 0.018f, tileLight, drawLeft = false, drawRight = false)
+    for (tx in 0..5) {
+        for (ty in 0..7) {
+            if ((tx + ty) % 2 == 0) {
+                drawIsoBox(
+                    cam = cam,
+                    x = rx + tx * (rw / 6f),
+                    y = ry + ty * (rd / 8f),
+                    z = z + 0.012f,
+                    dx = rw / 6f,
+                    dy = rd / 8f,
+                    dz = 0.008f,
+                    topColor = tileAlt,
+                    drawLeft = false,
+                    drawRight = false,
+                )
+            }
+        }
+    }
+
+    // Porcelain privacy divider separating staircase & Kamar Mandi + banner
+    drawIsoBox(cam, rx - 0.06f, ry, z, 0.08f, rd, 0.88f, Color(0xFFE0F2FE), Color(0xFFBAE6FD), Color(0xFF7DD3FC), Color(0x220F172A))
+    drawIsoWallBannerText(cam, rx + 0.16f, ry + rd * 0.5f, z + 0.68f, "KAMAR MANDI", Color(0xFF0369A1), isLeftWall = false, sizeFactor = 0.18f)
+
+    // Back wall partition at north (-Y) edge behind toilet tanks
+    drawIsoBox(cam, rx, ry, z, rw, 0.09f, 0.88f, Color(0xFFF8FAFC), Color(0xFFE2E8F0), Color(0xFFCBD5E1), Color(0x220F172A))
+
+    // Center stall divider & side translucent stall frame
+    drawIsoGlassPartition(cam, rx + rw * 0.50f, ry + 0.09f, z, 0f, 1.56f, 0.86f, isAlongX = false, tint = Color(0x48BAE6FD))
+    drawIsoGlassPartition(cam, rx + rw, ry + 0.09f, z, 0f, 1.56f, 0.86f, isAlongX = false, tint = Color(0x48BAE6FD))
+    // Semi-open stall front door leaves leaving entrance clear
+    drawIsoGlassPartition(cam, rx + 0.12f, ry + 1.65f, z, 0.54f, 0f, 0.78f, isAlongX = true, tint = Color(0x557DD3FC))
+    drawIsoGlassPartition(cam, rx + rw * 0.52f, ry + 1.65f, z, 0.54f, 0f, 0.78f, isAlongX = true, tint = Color(0x557DD3FC))
+
+    // Helper to draw realistic porcelain toilet bowl + flush tank
+    fun drawPorcelainToilet(tx: Float, ty: Float) {
+        drawIsoShadowOval(cam, tx + 0.05f, ty + 0.05f, z + 0.02f, 0.28f, 0.32f, 0.15f)
+        // Rear water cistern tank
+        drawIsoBox(cam, tx - 0.20f, ty - 0.24f, z + 0.02f, 0.40f, 0.16f, 0.54f, Color(0xFFFFFFFF), Color(0xFFE2E8F0), Color(0xFFCBD5E1), Color(0x220F172A))
+        // Chrome dual-flush button
+        drawIsoBox(cam, tx - 0.05f, ty - 0.18f, z + 0.56f, 0.10f, 0.06f, 0.028f, Color(0xFF94A3B8))
+        // Bowl pedestal & oval seat
+        drawIsoBox(cam, tx - 0.16f, ty - 0.06f, z + 0.02f, 0.32f, 0.34f, 0.28f, Color(0xFFFFFFFF), Color(0xFFE2E8F0), Color(0xFFCBD5E1), Color(0x220F172A))
+        val bowlCenter = cam.project(tx, ty + 0.10f, z + 0.31f)
+        val bw = (cam.unit * 0.24f).coerceAtLeast(3.8f)
+        drawOval(
+            color = Color(0xFFBAE6FD).copy(alpha = 0.85f * cam.alpha),
+            topLeft = Offset(bowlCenter.x - bw * 0.5f, bowlCenter.y - bw * 0.34f),
+            size = Size(bw, bw * 0.68f),
+        )
+    }
+
+    drawPorcelainToilet(12.00f, 12.48f)
+    drawPorcelainToilet(13.60f, 12.48f)
+
+    // Double Vanity Sink Counter along south side (Y = 15.75..16.32)
+    val vx = 11.55f
+    val vy = 15.75f
+    val vw = 2.50f
+    val vd = 0.54f
+    drawIsoShadowOval(cam, vx + vw * 0.5f + 0.05f, vy + vd * 0.5f + 0.05f, z + 0.02f, vw * 0.52f, vd * 0.6f, 0.16f)
+    // Vanity oak base cabinet + marble quartz top
+    drawIsoBox(cam, vx, vy, z + 0.02f, vw, vd, 0.44f, Color(0xFF64748B), Color(0xFF475569), Color(0xFF334155))
+    drawIsoBox(cam, vx - 0.04f, vy - 0.02f, z + 0.46f, vw + 0.08f, vd + 0.04f, 0.07f, Color(0xFFFFFFFF), Color(0xFFF1F5F9), Color(0xFFE2E8F0), Color(0x240F172A))
+
+    // Recessed wash basins, chrome faucets, soap dispenser & illuminated mirror panel
+    listOf(12.05f, 13.55f).forEachIndexed { idx, sx ->
+        val basin = cam.project(sx, vy + 0.22f, z + 0.54f)
+        val br = (cam.unit * 0.16f).coerceAtLeast(2.8f)
+        drawOval(
+            color = Color(0xFF7DD3FC).copy(alpha = 0.72f * cam.alpha),
+            topLeft = Offset(basin.x - br, basin.y - br * 0.54f),
+            size = Size(br * 2f, br * 1.08f),
+        )
+        // Curved chrome faucet spout
+        drawIsoBox(cam, sx - 0.04f, vy + 0.36f, z + 0.53f, 0.08f, 0.08f, 0.16f, Color(0xFFCBD5E1))
+        // Cute animated water droplet shimmer on sink #1/#2
+        val drip = (timeSec * 1.4f + idx * 0.45f) % 1f
+        val dPos = cam.project(sx, vy + 0.26f, z + 0.64f - drip * 0.11f)
+        drawCircle(Color(0xFF38BDF8).copy(alpha = (1f - drip) * 0.65f * cam.alpha), radius = 1.8f, center = dPos)
+    }
+
+    // Backlit vanity mirror strip on south edge
+    drawIsoBox(cam, vx + 0.10f, vy + vd - 0.05f, z + 0.54f, vw - 0.20f, 0.05f, 0.48f, Color(0xFFBAE6FD), Color(0xFFE0F2FE), Color(0xFF7DD3FC), Color(0x55FFFFFF))
+    if (cam.isNight || isHighlighted) {
+        val glow = cam.project(vx + vw * 0.5f, ry + rd * 0.5f, z + 0.60f)
+        drawCircle(Color(0xFFBAE6FD).copy(alpha = (if (cam.isNight) 0.24f else 0.14f) * cam.alpha), radius = cam.unit * 1.35f, center = glow)
+    }
+}
+

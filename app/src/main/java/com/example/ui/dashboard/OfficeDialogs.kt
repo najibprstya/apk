@@ -79,8 +79,7 @@ import com.example.ui.theme.IndigoSoft
 @Composable
 fun ManageAccountsDialog(
     slots: List<AccountSlot>,
-    isNight: Boolean,
-    awakeSlotIds: Set<Int>,
+    isSlotSleeping: (Int) -> Boolean,
     onToggleSleep: (AccountSlot) -> Unit,
     onOpenSlot: (AccountSlot) -> Unit,
     onEditSlot: (AccountSlot) -> Unit,
@@ -181,28 +180,27 @@ fun ManageAccountsDialog(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            val slotSleeping = isSlotSleeping(slot.id)
                                             Text(
-                                                text = if (isNight && slot.id !in awakeSlotIds) {
+                                                text = if (slotSleeping) {
                                                     "${slot.zone.label} • tidur"
                                                 } else {
                                                     "${slot.zone.label} • L${slot.zone.floor}"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isNight && slot.id !in awakeSlotIds) IndigoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (slotSleeping) IndigoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                             )
                                         }
                                     }
-                                    if (isNight) {
-                                        val isSleeping = slot.id !in awakeSlotIds
-                                        IconButton(onClick = { onToggleSleep(slot) }) {
-                                            Icon(
-                                                imageVector = if (isSleeping) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                                contentDescription = if (isSleeping) "Bangunkan ${slot.name}" else "Tidurkan ${slot.name}",
-                                                tint = if (isSleeping) AmberBadge else IndigoPrimary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
+                                    val isSleeping = isSlotSleeping(slot.id)
+                                    IconButton(onClick = { onToggleSleep(slot) }) {
+                                        Icon(
+                                            imageVector = if (isSleeping) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                            contentDescription = if (isSleeping) "Bangunkan ${slot.name}" else "Tidurkan ${slot.name}",
+                                            tint = if (isSleeping) AmberBadge else IndigoPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                     IconButton(onClick = { onToggleFavorite(slot) }) {
                                         Icon(

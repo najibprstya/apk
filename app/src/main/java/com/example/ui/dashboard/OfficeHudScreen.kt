@@ -64,11 +64,13 @@ import androidx.compose.material.icons.rounded.RotateLeft
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SingleBed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
+import androidx.compose.material.icons.rounded.Wc
 import androidx.compose.material.icons.rounded.Weekend
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -607,8 +609,8 @@ fun OfficeHudScreen(
                     .padding(top = 56.dp),
                 horizontalAlignment = Alignment.End,
             ) {
-                // Night sleep / wake-all quick pill
-                AnimatedVisibility(visible = isNight) {
+                // Night sleep or daytime nap quick pill
+                AnimatedVisibility(visible = isNight || state.sleepingCount > 0) {
                     val allAwake = state.sleepingCount == 0
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -693,7 +695,7 @@ fun OfficeHudScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Interactive Activity Action Pills (Billiard / Ngopi / Berenang / Gosip)
+                // Interactive Activity Action Pills (Billiard / Ngopi / Berenang / Gosip / Toilet / Tidur Siang)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -743,6 +745,32 @@ fun OfficeHudScreen(
                         textPrimary = textPrimary,
                         testTag = "activity_gossip_button",
                         onClick = onTriggerGossip,
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactActivityPill(
+                        label = "Toilet",
+                        icon = Icons.Rounded.Wc,
+                        accent = Color(0xFF0284C7),
+                        hudBg = hudBg,
+                        hudBorder = hudBorder,
+                        textPrimary = textPrimary,
+                        testTag = "activity_toilet_button",
+                        onClick = { onTriggerActivity(CharacterActivity.TOILET) },
+                    )
+                    CompactActivityPill(
+                        label = "Tidur Siang",
+                        icon = Icons.Rounded.SingleBed,
+                        accent = Color(0xFF8B5CF6),
+                        hudBg = hudBg,
+                        hudBorder = hudBorder,
+                        textPrimary = textPrimary,
+                        testTag = "activity_nap_button",
+                        onClick = { onTriggerActivity(CharacterActivity.NAPPING) },
                     )
                 }
 
@@ -1195,6 +1223,7 @@ private fun zoneIcon(zone: OfficeZone): ImageVector = when (zone) {
     OfficeZone.KERJA -> Icons.Rounded.Computer
     OfficeZone.SERVER -> Icons.Rounded.Dns
     OfficeZone.LOBBY -> Icons.Rounded.MeetingRoom
+    OfficeZone.TOILET -> Icons.Rounded.Wc
     OfficeZone.KAFE -> Icons.Rounded.LocalCafe
     OfficeZone.KOLAM -> Icons.Rounded.Pool
     OfficeZone.CHILL -> Icons.Rounded.Weekend

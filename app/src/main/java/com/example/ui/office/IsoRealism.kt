@@ -52,10 +52,12 @@ fun DrawScope.drawDirectionalShadow(
 }
 
 /**
- * Hyper-detailed architectural scale-model tree:
- * - Multi-layer directional cast shadow
- * - Tapered organic trunk with subtle bark lighting + visible V-fork primary branches
- * - 30+ micro-leaf foliage clusters sorted bottom-to-top with 4-tier sunlight AO shading
+ * Photorealistic 3D architectural-viz botanical tree (4 distinct species via variant % 4):
+ * - Dappled directional canopy ground shadow + root collar ambient occlusion
+ * - Buttress roots + curved tapered trunk with 3D cylindrical bark gradient & fissure texture
+ * - Multi-tier primary/secondary wood branches visible beneath & inside canopy gaps
+ * - Volumetric radial-gradient foliage masses (subsurface scattering + deep underside AO)
+ *   layered with crisp organic leaf-sprig silhouettes & natural wind sway!
  */
 fun DrawScope.drawRealisticTree(
     cam: IsoCamera,
@@ -67,130 +69,268 @@ fun DrawScope.drawRealisticTree(
     timeSec: Float = 0f,
 ) {
     val s = scale
-    val sway = sin((timeSec * 0.9f + x * 0.7f + y * 0.5f).toDouble()).toFloat() * 0.018f * s
+    val species = ((variant % 4) + 4) % 4
+    val windTime = timeSec * 1.15f + x * 0.55f + y * 0.42f
+    val sway = sin(windTime.toDouble()).toFloat() * 0.026f * s
+    val microGust = cos((windTime * 1.7f + variant).toDouble()).toFloat() * 0.012f * s
 
-    // 1. Ground contact occlusion + soft angled canopy shadow
-    drawDirectionalShadow(cam, x, y, z + 0.01f, rx = 0.96f * s, ry = 0.76f * s, alpha = 0.18f, shiftScale = 1.15f * s)
-    drawIsoShadowOval(cam, x, y, z + 0.015f, rx = 0.24f * s, ry = 0.20f * s, alpha = 0.26f)
+    val crownSpreadX = when (species) {
+        0 -> 1.30f // Grand Rain Tree (Trembesi) wide umbrella
+        1 -> 0.72f // Tall Cypress / Conifer spire
+        2 -> 1.12f // Royal Banyan / Oak dome
+        else -> 1.18f // Layered Ketapang pagoda
+    }
+    val heightMul = when (species) {
+        1 -> 1.38f
+        0 -> 1.06f
+        else -> 1.12f
+    }
 
-    // 2. Sculpted tapered trunk + root flare + branching forks
-    val barkDark = Color(0xFF3E2B1E).applyMood(cam)
-    val barkMid = Color(0xFF5E432F).applyMood(cam)
-    val barkLit = Color(0xFF7B593E).applyMood(cam)
+    // 1. Dappled directional cast canopy shadow + deep root collar occlusion
+    drawDirectionalShadow(
+        cam, x, y, z + 0.012f,
+        rx = 1.18f * s * crownSpreadX,
+        ry = 0.88f * s * crownSpreadX * 0.85f,
+        alpha = 0.22f,
+        shiftScale = 1.30f * s,
+    )
+    drawIsoShadowOval(cam, x, y, z + 0.016f, rx = 0.34f * s, ry = 0.26f * s, alpha = 0.30f)
+
+    // 2. Sculpted 3D trunk with buttress roots, cylindrical bark shading & bark grain fissures
+    val barkDark = Color(0xFF332116).applyMood(cam)
+    val barkMid = Color(0xFF5A3F2B).applyMood(cam)
+    val barkLit = Color(0xFF846042).applyMood(cam)
 
     val base = cam.project(x, y, z)
-    val fork = cam.project(x + sway * 0.3f, y, z + 0.56f * s)
-    val bLeft = cam.project(x - 0.18f * s + sway * 0.55f, y + 0.08f * s, z + 0.86f * s)
-    val bRight = cam.project(x + 0.16f * s + sway * 0.6f, y - 0.10f * s, z + 0.90f * s)
-    val bMid = cam.project(x + 0.02f * s + sway * 0.65f, y + 0.02f * s, z + 1.02f * s)
+    val midTrunk = cam.project(x + sway * 0.18f, y, z + 0.48f * s * heightMul)
+    val fork = cam.project(x + sway * 0.36f, y, z + 0.92f * s * heightMul)
 
-    val trunkW = (cam.unit * 0.135f * s).coerceAtLeast(2.6f)
-    val flareW = trunkW * 1.55f
+    val trunkW = (cam.unit * 0.155f * s).coerceAtLeast(3.0f)
+    val flareW = trunkW * 1.85f
 
-    // Root flare polygon
+    // Root buttress flares gripping earth
+    val rootL = cam.project(x - 0.18f * s, y + 0.12f * s, z + 0.01f)
+    val rootR = cam.project(x + 0.18f * s, y - 0.10f * s, z + 0.01f)
+    drawLine(barkDark, Offset(midTrunk.x - trunkW * 0.35f, midTrunk.y), rootL, strokeWidth = (trunkW * 0.46f).coerceAtLeast(1.8f), cap = StrokeCap.Round)
+    drawLine(barkDark, Offset(midTrunk.x + trunkW * 0.35f, midTrunk.y), rootR, strokeWidth = (trunkW * 0.42f).coerceAtLeast(1.8f), cap = StrokeCap.Round)
+
+    // Main curved trunk silhouette filled with 3D cylindrical bark gradient
     val trunkPath = Path().apply {
-        moveTo(base.x - flareW * 0.52f, base.y + 1f)
-        lineTo(base.x + flareW * 0.52f, base.y + 1f)
-        lineTo(fork.x + trunkW * 0.34f, fork.y)
-        lineTo(fork.x - trunkW * 0.34f, fork.y)
+        moveTo(base.x - flareW * 0.46f, base.y + 1.5f)
+        quadraticTo(midTrunk.x - trunkW * 0.46f, midTrunk.y, fork.x - trunkW * 0.30f, fork.y)
+        lineTo(fork.x + trunkW * 0.30f, fork.y)
+        quadraticTo(midTrunk.x + trunkW * 0.48f, midTrunk.y, base.x + flareW * 0.46f, base.y + 1.5f)
         close()
     }
-    drawPath(trunkPath, color = barkMid)
-    // Right shaded side of trunk
-    val trunkShade = Path().apply {
-        moveTo(base.x + 0.5f, base.y + 1f)
-        lineTo(base.x + flareW * 0.52f, base.y + 1f)
-        lineTo(fork.x + trunkW * 0.34f, fork.y)
-        lineTo(fork.x + 0.5f, fork.y)
-        close()
-    }
-    drawPath(trunkShade, color = barkDark)
-    // Sunlit left bark highlight
-    drawLine(
-        color = barkLit,
-        start = Offset(base.x - flareW * 0.25f, base.y),
-        end = Offset(fork.x - trunkW * 0.18f, fork.y),
-        strokeWidth = (trunkW * 0.24f).coerceAtLeast(1f),
-        cap = StrokeCap.Round,
+    drawPath(
+        path = trunkPath,
+        brush = Brush.horizontalGradient(
+            colors = listOf(barkLit, barkMid, barkDark),
+            startX = base.x - flareW * 0.5f,
+            endX = base.x + flareW * 0.5f,
+        ),
     )
 
-    // Primary organic branches tucked beneath crown
-    val brW = (trunkW * 0.42f).coerceAtLeast(1.3f)
-    drawLine(barkDark, fork, bLeft, strokeWidth = brW, cap = StrokeCap.Round)
-    drawLine(barkDark, fork, bRight, strokeWidth = brW * 0.92f, cap = StrokeCap.Round)
-    drawLine(barkMid, fork, bMid, strokeWidth = brW * 0.78f, cap = StrokeCap.Round)
+    // Subtle organic bark fissures along trunk
+    for (fi in -1..1) {
+        val fxOff = fi * trunkW * 0.20f
+        drawLine(
+            color = barkDark.copy(alpha = 0.55f * cam.alpha),
+            start = Offset(base.x + fxOff * 1.3f, base.y - trunkW * 0.2f),
+            end = Offset(fork.x + fxOff * 0.7f, fork.y + trunkW * 0.3f),
+            strokeWidth = (trunkW * 0.11f).coerceAtLeast(0.8f),
+            cap = StrokeCap.Round,
+        )
+    }
 
-    // 3. Realistic 4-palette botanical foliage cluster system
+    // Multi-tier primary & secondary limbs spreading into canopy
+    val limbSpread = crownSpreadX * 0.46f * s
+    val limbTargets = listOf(
+        Triple(-0.62f * limbSpread, 0.24f * s, 1.32f * s * heightMul),
+        Triple(0.58f * limbSpread, -0.22f * s, 1.36f * s * heightMul),
+        Triple(-0.18f * limbSpread, -0.34f * s, 1.48f * s * heightMul),
+        Triple(0.24f * limbSpread, 0.32f * s, 1.42f * s * heightMul),
+    )
+    val brW = (trunkW * 0.42f).coerceAtLeast(1.4f)
+    limbTargets.forEachIndexed { li, (lx, ly, lz) ->
+        val pEnd = cam.project(x + lx + sway * 0.75f, y + ly, z + lz)
+        val pCtrl = Offset((fork.x + pEnd.x) * 0.5f, (fork.y + pEnd.y) * 0.5f + cam.unit * 0.08f * s)
+        val bPath = Path().apply {
+            moveTo(fork.x, fork.y + 1f)
+            quadraticTo(pCtrl.x, pCtrl.y, pEnd.x, pEnd.y)
+        }
+        drawPath(bPath, color = if (li % 2 == 0) barkDark else barkMid, style = Stroke(width = brW * (1f - li * 0.08f), cap = StrokeCap.Round))
+        // Sub-twig fork
+        val twig = cam.project(x + lx * 1.32f + sway, y + ly * 1.15f, z + lz + 0.18f * s)
+        drawLine(barkDark, pEnd, twig, strokeWidth = (brW * 0.52f).coerceAtLeast(1.0f), cap = StrokeCap.Round)
+    }
+
+    // 3. Botanical 5-stop volumetric leaf palettes per species (deep shadow AO -> vibrant subsurface sunlit tips)
     val palettes = listOf(
-        // Deep architectural ficus/oak
-        listOf(Color(0xFF17361B), Color(0xFF235224), Color(0xFF397631), Color(0xFF5D9E42), Color(0xFF8CC45B)),
-        // Warm olive/cypress green
-        listOf(Color(0xFF213D19), Color(0xFF315A23), Color(0xFF4A7E2E), Color(0xFF6FA13F), Color(0xFF9CCB58)),
-        // Rich emerald park tree
-        listOf(Color(0xFF13331F), Color(0xFF1E4E2D), Color(0xFF2E723C), Color(0xFF4D994E), Color(0xFF7DC063)),
+        // 0: Tropical Rain Tree (rich deep forest to sunlit lime-emerald)
+        listOf(Color(0xFF0E2914), Color(0xFF1A431E), Color(0xFF2D692C), Color(0xFF4F933D), Color(0xFF83C254)),
+        // 1: Tall Cypress / Pine (cool deep evergreen to crisp sage-pine highlight)
+        listOf(Color(0xFF0B241A), Color(0xFF153B2B), Color(0xFF235B3F), Color(0xFF3A7E54), Color(0xFF64A974)),
+        // 2: Royal Oak / Banyan (warm golden-olive lush woodland foliage)
+        listOf(Color(0xFF172E11), Color(0xFF264D1A), Color(0xFF3E7226), Color(0xFF659B38), Color(0xFF9AC754)),
+        // 3: Architectural Ketapang (vibrant jade-emerald layered canopy)
+        listOf(Color(0xFF0E2A1A), Color(0xFF1A472A), Color(0xFF2B6F3E), Color(0xFF489752), Color(0xFF79C46B)),
     )
-    val pal = palettes[variant % palettes.size].map { it.applyMood(cam) }
+    val pal = palettes[species].map { it.applyMood(cam) }
 
-    val crownCenter = cam.project(x + sway, y, z + 1.12f * s)
-    val crownR = cam.unit * 0.56f * s
+    val crownCenter = cam.project(x + sway, y, z + 1.46f * s * heightMul)
+    val crownR = cam.unit * 0.72f * s
 
-    // Helper draws an organic irregular leaf cluster (3 slightly offset lobes)
-    fun drawLeafTuft(cx: Float, cy: Float, r: Float, color: Color, seed: Int) {
-        val jx = (pseudoRand(seed + 1) - 0.5f) * r * 0.35f
-        val jy = (pseudoRand(seed + 2) - 0.5f) * r * 0.28f
-        drawCircle(color, radius = r, center = Offset(cx, cy))
-        drawCircle(color, radius = r * 0.78f, center = Offset(cx + jx + r * 0.36f, cy + jy + r * 0.14f))
-        drawCircle(color, radius = r * 0.72f, center = Offset(cx - jx - r * 0.32f, cy - jy + r * 0.12f))
+    // Helper: soft volumetric gradient foliage cluster + crisp protruding leaf-sprig teeth
+    fun drawVolumetricFoliageMass(
+        cx: Float,
+        cy: Float,
+        r: Float,
+        coreColor: Color,
+        rimColor: Color,
+        deepColor: Color,
+        seed: Int,
+        drawLeafTeeth: Boolean,
+    ) {
+        val jx = (pseudoRand(seed + 1) - 0.5f) * r * 0.25f
+        val jy = (pseudoRand(seed + 2) - 0.5f) * r * 0.20f
+        val center = Offset(cx + jx, cy + jy)
+
+        // Volumetric subsurface radial shading (brighter top-left core fading softly to deeper edge)
+        val gradCenter = Offset(center.x - r * 0.26f, center.y - r * 0.28f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(rimColor, coreColor, deepColor.copy(alpha = 0.88f * cam.alpha), Color.Transparent),
+                center = gradCenter,
+                radius = r * 1.18f,
+            ),
+            radius = r * 1.18f,
+            center = center,
+        )
+
+        // Organic pointed leaf-sprig silhouettes breaking circularity along canopy edge!
+        if (drawLeafTeeth && r > 3.5f) {
+            val teeth = 4
+            for (ti in 0 until teeth) {
+                val ang = pseudoRand(seed + ti * 11) * (2.0 * PI).toFloat()
+                val tipDist = r * (0.98f + pseudoRand(seed + ti * 13) * 0.34f)
+                val lx = center.x + cos(ang) * tipDist
+                val ly = center.y + sin(ang) * tipDist * 0.85f
+                val perpX = -sin(ang) * r * 0.28f
+                val perpY = cos(ang) * r * 0.24f
+                val baseX = center.x + cos(ang) * r * 0.42f
+                val baseY = center.y + sin(ang) * r * 0.36f
+                val leafPath = Path().apply {
+                    moveTo(baseX - perpX, baseY - perpY)
+                    lineTo(lx, ly)
+                    lineTo(baseX + perpX, baseY + perpY)
+                    close()
+                }
+                drawPath(leafPath, color = (if (sin(ang) < 0f) rimColor else coreColor).copy(alpha = 0.86f * cam.alpha))
+            }
+        }
     }
 
-    // Build 32 deterministic spherical clusters distributed across crown volume
-    val seedBase = variant * 113 + (x * 17f + y * 29f).toInt()
-    val tufts = (0 until 32).map { i ->
+    // 4. Generate 56 deterministic 3D foliage clusters shaped accurately to each botanical species
+    val seedBase = species * 137 + variant * 59 + (x * 19f + y * 31f).toInt()
+    val clusterCount = 56
+    val clusters = (0 until clusterCount).map { i ->
         val u = pseudoRand(seedBase + i * 7)
         val v = pseudoRand(seedBase + i * 7 + 1)
         val w = pseudoRand(seedBase + i * 7 + 2)
         val angle = u * (2.0 * PI).toFloat()
-        val spread = 0.26f + v * 0.72f
-        val ox = cos(angle) * spread * crownR * (if (variant == 1) 0.92f else 1.06f)
-        val oy = sin(angle) * spread * crownR * 0.68f - (0.36f - v * 0.28f) * crownR * 0.45f
-        // Elevation bias for natural asymmetric dome silhouette
-        val heightBias = (1f - spread * 0.65f) * (-0.34f * crownR) + (w - 0.5f) * crownR * 0.36f
-        val px = crownCenter.x + ox
-        val py = crownCenter.y + oy + heightBias
-        // Sun comes from top-left (-x, -y)
-        val lightScore = ((-ox / crownR) * 0.48f + (-(oy + heightBias) / crownR) * 0.68f + 0.50f).coerceIn(0f, 1f)
-        val sizeR = crownR * (0.19f + pseudoRand(seedBase + i * 7 + 3) * 0.14f)
-        Triple(Offset(px, py), sizeR, lightScore) to i
-    }.sortedBy { it.first.first.y } // draw upper/back deeper tufts smoothly layered
 
-    // Pass A: Deep underside occlusion rim
-    tufts.forEach { (data, idx) ->
-        val (pos, r, light) = data
-        if (light < 0.46f) {
-            drawLeafTuft(pos.x + r * 0.1f, pos.y + r * 0.22f, r * 1.12f, pal[0], seedBase + idx)
+        val (ox, oy, hOffset, rFactor) = when (species) {
+            1 -> {
+                // Tall tapered Cypress / Pine boughs (narrower at top, wider skirt lower down)
+                val tier = i.toFloat() / clusterCount
+                val coneWidth = (1f - tier * 0.72f) * 0.95f + 0.14f
+                val spr = (0.18f + v * 0.82f) * coneWidth
+                val px = cos(angle) * spr * crownR * crownSpreadX
+                val py = sin(angle) * spr * crownR * 0.62f + (0.48f - tier * 1.38f) * crownR
+                val sz = (0.20f + (1f - tier * 0.4f) * 0.14f)
+                listOf(px, py, 0f, sz)
+            }
+            3 -> {
+                // Sculpted 3-tier Ketapang / Pagoda umbrella layers
+                val tierIdx = i % 3
+                val tierSpread = when (tierIdx) {
+                    0 -> 1.12f
+                    1 -> 0.86f
+                    else -> 0.56f
+                }
+                val tierZOff = when (tierIdx) {
+                    0 -> 0.24f * crownR
+                    1 -> -0.14f * crownR
+                    else -> -0.48f * crownR
+                }
+                val spr = (0.25f + v * 0.75f) * tierSpread
+                val px = cos(angle) * spr * crownR * crownSpreadX
+                val py = sin(angle) * spr * crownR * 0.54f + tierZOff + (w - 0.5f) * crownR * 0.12f
+                listOf(px, py, 0f, 0.21f + pseudoRand(seedBase + i * 11) * 0.11f)
+            }
+            else -> {
+                // Broad sculptural dome / Rain-tree umbrella crown
+                val spr = 0.20f + v * 0.80f
+                val px = cos(angle) * spr * crownR * crownSpreadX
+                val py = sin(angle) * spr * crownR * 0.68f - (1f - spr * 0.62f) * crownR * 0.46f + (w - 0.5f) * crownR * 0.34f
+                listOf(px, py, 0f, 0.20f + pseudoRand(seedBase + i * 9) * 0.15f)
+            }
         }
-    }
-    // Pass B: Core foliage mass with 4-tier directional lighting
-    tufts.forEach { (data, idx) ->
+
+        val gustBias = ((-oy / crownR).coerceIn(0f, 1.5f)) * microGust * cam.unit * 0.5f
+        val px = crownCenter.x + ox + gustBias
+        val py = crownCenter.y + oy + hOffset
+        val lightScore = ((-ox / (crownR * crownSpreadX)) * 0.46f + (-oy / crownR) * 0.66f + 0.52f).coerceIn(0f, 1f)
+        val sizeR = crownR * rFactor
+        Triple(Offset(px, py), sizeR, lightScore) to i
+    }.sortedBy { it.first.first.y }
+
+    // Pass A: Deep underside canopy shadow occlusion (gives rich 3D volume!)
+    clusters.forEach { (data, idx) ->
         val (pos, r, light) = data
-        val colorIdx = when {
-            light < 0.24f -> 0
-            light < 0.45f -> 1
-            light < 0.67f -> 2
-            light < 0.85f -> 3
-            else -> 4
-        }
-        drawLeafTuft(pos.x, pos.y, r, pal[colorIdx], seedBase + idx * 3)
-    }
-    // Pass C: Subtle top-left sunlit leaf specks for crisp diorama realism
-    tufts.takeLast(11).forEach { (data, idx) ->
-        val (pos, r, light) = data
-        if (light > 0.58f) {
-            drawCircle(
-                color = pal[4].copy(alpha = (0.76f * cam.alpha).coerceIn(0f, 1f)),
-                radius = r * 0.44f,
-                center = Offset(pos.x - r * 0.24f, pos.y - r * 0.28f),
+        if (light < 0.48f) {
+            drawVolumetricFoliageMass(
+                cx = pos.x + r * 0.10f,
+                cy = pos.y + r * 0.20f,
+                r = r * 1.08f,
+                coreColor = pal[0],
+                rimColor = pal[1],
+                deepColor = pal[0],
+                seed = seedBase + idx,
+                drawLeafTeeth = false,
             )
+        }
+    }
+
+    // Pass B: Core volumetric foliage clusters with directional sun lighting & leafy edges
+    clusters.forEach { (data, idx) ->
+        val (pos, r, light) = data
+        val (core, rim, deep) = when {
+            light < 0.28f -> Triple(pal[1], pal[2], pal[0])
+            light < 0.55f -> Triple(pal[2], pal[3], pal[1])
+            light < 0.80f -> Triple(pal[3], pal[4], pal[2])
+            else -> Triple(pal[4], pal[4].mixWith(Color(0xFFFEF08A), 0.18f), pal[3])
+        }
+        drawVolumetricFoliageMass(
+            cx = pos.x,
+            cy = pos.y,
+            r = r,
+            coreColor = core,
+            rimColor = rim,
+            deepColor = deep,
+            seed = seedBase + idx * 3,
+            drawLeafTeeth = (idx % 2 == 0) || light > 0.62f,
+        )
+    }
+
+    // Pass C: Subtle hanging Banyan aerial roots on variant 2 for tropical authenticity
+    if (species == 2) {
+        val rootCol = barkDark.copy(alpha = 0.52f * cam.alpha)
+        listOf(-0.42f, 0.36f).forEach { rx ->
+            val rTop = cam.project(x + rx * s * 0.8f + sway * 0.6f, y + 0.12f * s, z + 1.10f * s)
+            val rBot = cam.project(x + rx * s * 0.85f + sway * 0.3f, y + 0.14f * s, z + 0.28f * s)
+            drawLine(rootCol, rTop, rBot, strokeWidth = (cam.unit * 0.025f).coerceAtLeast(1.0f), cap = StrokeCap.Round)
         }
     }
 }
@@ -272,6 +412,612 @@ fun DrawScope.drawRealisticHedgeRow(
 }
 
 /**
+ * Naturalistic swaying 3D isometric grass turf with mossy soil variations, multi-blade swaying tufts,
+ * sunlit blade tips, and occasional tiny meadow wildflowers.
+ */
+fun DrawScope.drawRealisticGrassPatch(
+    cam: IsoCamera,
+    xMin: Float,
+    xMax: Float,
+    yMin: Float,
+    yMax: Float,
+    z: Float,
+    tuftCount: Int,
+    timeSec: Float,
+    isRain: Boolean = false,
+    bladeHeightScale: Float = 1.0f,
+    includeFlowers: Boolean = true,
+    seedOffset: Int = 0,
+    skipRegion: ((Float, Float) -> Boolean)? = null,
+) {
+    val spanX = (xMax - xMin).coerceAtLeast(0.1f)
+    val spanY = (yMax - yMin).coerceAtLeast(0.1f)
+
+    val soilShade = (if (isRain) Color(0xFF284722) else Color(0xFF356328)).applyMood(cam)
+    val mossMid = (if (isRain) Color(0xFF355F2C) else Color(0xFF4B8435)).applyMood(cam)
+    val bladeBase = (if (isRain) Color(0xFF2E5826) else Color(0xFF3D752D)).applyMood(cam)
+    val bladeMid = (if (isRain) Color(0xFF457B3A) else Color(0xFF5CA242)).applyMood(cam)
+    val bladeTip = (if (isRain) Color(0xFF5F9A4E) else Color(0xFF88C858)).applyMood(cam)
+
+    val windAmp = if (isRain) 0.10f else 0.055f
+    val windSpeed = if (isRain) 3.8f else 2.2f
+    val bladeStroke = (cam.unit * 0.036f * bladeHeightScale).coerceIn(0.9f, 2.6f)
+
+    // Pass 1: Soft organic moss & clover variation patches across ground plane
+    val patchCount = (tuftCount / 3).coerceAtLeast(4)
+    for (pi in 0 until patchCount) {
+        val s = seedOffset + pi * 29 + 7
+        val gx = xMin + pseudoRand(s) * spanX
+        val gy = yMin + pseudoRand(s + 1) * spanY
+        if (skipRegion != null && skipRegion(gx, gy)) continue
+        val p = cam.project(gx, gy, z + 0.002f)
+        val r = (cam.unit * (0.28f + pseudoRand(s + 2) * 0.42f) * bladeHeightScale).coerceAtLeast(3.5f)
+        val col = if (pi % 2 == 0) soilShade else mossMid
+        drawOval(
+            color = col.copy(alpha = 0.34f * cam.alpha),
+            topLeft = Offset(p.x - r * 1.25f, p.y - r * 0.56f),
+            size = Size(r * 2.5f, r * 1.12f),
+        )
+    }
+
+    // Pass 2: Individual wind-swaying grass blade tufts (3 layered blades per clump)
+    val flowerColors = listOf(Color(0xFFFFFBEB), Color(0xFFFDE047), Color(0xFFE9D5FF))
+    for (ti in 0 until tuftCount) {
+        val s = seedOffset + ti * 37 + 19
+        val gx = xMin + pseudoRand(s) * spanX
+        val gy = yMin + pseudoRand(s + 1) * spanY
+        if (skipRegion != null && skipRegion(gx, gy)) continue
+
+        val hScale = (0.75f + pseudoRand(s + 2) * 0.58f) * bladeHeightScale
+        val gust = sin((timeSec * windSpeed + gx * 0.42f + gy * 0.31f + ti * 0.17f).toDouble()).toFloat() * windAmp
+
+        // 3 blades fanning outward from root clump
+        for (bi in -1..1) {
+            val spreadX = bi * 0.065f + (pseudoRand(s + 5 + bi) - 0.5f) * 0.03f
+            val spreadY = (bi * 0.045f) + (pseudoRand(s + 9 + bi) - 0.5f) * 0.03f
+            val bh = (0.14f + (1 - kotlin.math.abs(bi)) * 0.06f) * hScale
+            val root = cam.project(gx + bi * 0.018f, gy, z + 0.004f)
+            val tip = cam.project(gx + spreadX + gust * (0.8f + bi * 0.15f), gy + spreadY + gust * 0.35f, z + bh)
+            val mid = Offset((root.x + tip.x) * 0.5f, (root.y + tip.y) * 0.5f)
+            val colLower = if (bi == 0) bladeMid else bladeBase
+            val colUpper = if (bi == 0) bladeTip else bladeMid
+            drawLine(colLower, root, mid, strokeWidth = bladeStroke, cap = StrokeCap.Round)
+            drawLine(colUpper, mid, tip, strokeWidth = (bladeStroke * 0.78f).coerceAtLeast(0.8f), cap = StrokeCap.Round)
+        }
+
+        // Occasional delicate meadow wildflowers nestled inside tufts
+        if (includeFlowers && ti % 7 == 0) {
+            val fp = cam.project(gx + gust * 0.5f, gy, z + 0.16f * hScale)
+            val fr = (cam.unit * 0.042f * bladeHeightScale).coerceIn(1.2f, 2.8f)
+            drawCircle(flowerColors[ti % flowerColors.size].applyMood(cam), radius = fr, center = fp)
+        }
+    }
+}
+
+/**
+ * Animated moving architectural roadside digital LED billboard monument:
+ * - Anchored onto a concrete curb plinth beside the asphalt avenue
+ * - Motorized spinning/pulsing rooftop neon crest & 3 gooseneck floodlights
+ * - Chasing LED border dots & smooth 3D-skewed animated marquee text ("Museng Clone" / "By Griez")
+ * - Automatically faces the viewer from any 0..360° camera orbit angle!
+ */
+fun DrawScope.drawAnimatedRoadBillboard(
+    cam: IsoCamera,
+    x: Float,
+    y: Float,
+    groundZ: Float,
+    timeSec: Float,
+    isRain: Boolean = false,
+) {
+    val dx = 0.42f
+    val dy = 5.40f
+    val pillarBotZ = groundZ
+    val screenBotZ = groundZ + 1.48f
+    val screenH = 2.55f
+    val screenTopZ = screenBotZ + screenH
+
+    // 1. Ground concrete curb plinth + cast ground ambient shadow
+    drawIsoShadowOval(cam, x + dx * 0.5f + 0.25f, y + dy * 0.5f + 0.20f, groundZ + 0.006f, 0.95f, dy * 0.56f, 0.24f)
+    drawIsoBox(
+        cam = cam,
+        x = x - 0.24f, y = y + 0.20f, z = pillarBotZ,
+        dx = dx + 0.48f, dy = dy - 0.40f, dz = 0.22f,
+        topColor = Color(0xFFE2E8F0), leftColor = Color(0xFFCBD5E1), rightColor = Color(0xFF94A3B8),
+        strokeColor = Color(0x280F172A),
+    )
+
+    // 2. Dual heavy-duty steel support columns + structural horizontal truss
+    val pillarCol = Color(0xFF475569)
+    listOf(y + 0.95f, y + dy - 1.25f).forEach { py ->
+        drawIsoBox(cam, x + 0.06f, py, pillarBotZ + 0.22f, 0.30f, 0.30f, 1.32f, pillarCol.shade(1.1f), pillarCol, pillarCol.shade(0.75f))
+    }
+    drawIsoBox(cam, x + 0.12f, y + 0.95f, screenBotZ - 0.24f, 0.18f, dy - 1.90f, 0.14f, Color(0xFF334155))
+
+    // 3. Sleek dark metallic LED billboard cabinet frame
+    drawIsoBox(
+        cam = cam,
+        x = x, y = y, z = screenBotZ,
+        dx = dx, dy = dy, dz = screenH,
+        topColor = Color(0xFF1E293B),
+        leftColor = Color(0xFF0F172A),
+        rightColor = Color(0xFF172554),
+        strokeColor = Color(0xAA38BDF8),
+        strokeWidth = 1.4f,
+    )
+
+    // 4. Motorized rotating kinetic neon crest rotating continuously on top of the billboard!
+    val crestSpin = timeSec * 1.45f
+    val crestCx = x + dx * 0.5f
+    val crestCy = y + dy * 0.5f
+    val crestBaseZ = screenTopZ
+    drawIsoBox(cam, crestCx - 0.10f, crestCy - 0.10f, crestBaseZ, 0.20f, 0.20f, 0.28f, Color(0xFF64748B))
+    val crestR = 0.68f
+    val cOffX = cos(crestSpin.toDouble()).toFloat() * crestR * 0.45f
+    val cOffY = sin(crestSpin.toDouble()).toFloat() * crestR
+    val cP0 = cam.project(crestCx - cOffX, crestCy - cOffY, crestBaseZ + 0.32f)
+    val cP1 = cam.project(crestCx + cOffX, crestCy + cOffY, crestBaseZ + 0.32f)
+    val cTop = cam.project(crestCx, crestCy, crestBaseZ + 0.68f)
+    val pulseHue = (sin((timeSec * 3.0f).toDouble()).toFloat() * 0.5f + 0.5f)
+    val crestCol = Color(0xFF38BDF8).mixWith(Color(0xFFA855F7), pulseHue).copy(alpha = 0.92f * cam.alpha)
+    drawLine(crestCol, cP0, cTop, strokeWidth = 2.6f, cap = StrokeCap.Round)
+    drawLine(crestCol, cP1, cTop, strokeWidth = 2.6f, cap = StrokeCap.Round)
+    drawLine(Color(0xFFFBBF24).copy(alpha = 0.95f * cam.alpha), cP0, cP1, strokeWidth = 2.8f, cap = StrokeCap.Round)
+    drawCircle(Color.White.copy(alpha = 0.92f * cam.alpha), radius = (cam.unit * 0.065f).coerceAtLeast(2.0f), center = cTop)
+
+    // 5. Overhead gooseneck LED floodlight brackets illuminating billboard
+    listOf(y + 1.0f, y + dy * 0.5f, y + dy - 1.0f).forEach { ly ->
+        val armRoot = cam.project(x + dx, ly, screenTopZ + 0.02f)
+        val armTip = cam.project(x + dx + 0.48f, ly, screenTopZ + 0.24f)
+        drawLine(Color(0xFF94A3B8).applyMood(cam), armRoot, armTip, strokeWidth = 1.8f, cap = StrokeCap.Round)
+        drawCircle(
+            color = (if (cam.isNight || isRain) Color(0xFFFEF08A) else Color(0xFFE2E8F0)).copy(alpha = cam.alpha),
+            radius = (cam.unit * 0.06f).coerceAtLeast(1.8f),
+            center = armTip,
+        )
+    }
+
+    // 6. Pick whichever wide face (+X or -X) faces closer to camera so 360° orbit ALWAYS keeps text facing viewer!
+    val depthPosX = cam.depthOf(x + dx, y + dy * 0.5f)
+    val depthNegX = cam.depthOf(x, y + dy * 0.5f)
+    val faceX = if (depthPosX >= depthNegX) x + dx + 0.015f else x - 0.015f
+
+    val insetY = 0.22f
+    val insetZ = 0.20f
+    val pA_top = cam.project(faceX, y + insetY, screenTopZ - insetZ)
+    val pB_top = cam.project(faceX, y + dy - insetY, screenTopZ - insetZ)
+    val pA_bot = cam.project(faceX, y + insetY, screenBotZ + insetZ)
+    val pB_bot = cam.project(faceX, y + dy - insetY, screenBotZ + insetZ)
+
+    val (pTL, pTR, pBL, pBR) = if (pA_top.x <= pB_top.x) {
+        listOf(pA_top, pB_top, pA_bot, pB_bot)
+    } else {
+        listOf(pB_top, pA_top, pB_bot, pA_bot)
+    }
+
+    val screenW = pTR.x - pTL.x
+    val screenH_px = (pBL.y - pTL.y).coerceAtLeast(4f)
+    if (screenW <= 6f) return
+
+    // Illuminated night/rain digital billboard reflection onto asphalt & turf below
+    if (cam.isNight || isRain) {
+        val groundGlow = cam.project(faceX + (if (depthPosX >= depthNegX) 0.55f else -0.55f), y + dy * 0.5f, groundZ + 0.04f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.28f * cam.alpha), Color(0xFF6366F1).copy(alpha = 0.12f * cam.alpha), Color.Transparent),
+                center = groundGlow,
+                radius = (cam.unit * 2.4f).coerceAtLeast(24f),
+            ),
+            radius = (cam.unit * 2.4f).coerceAtLeast(24f),
+            center = groundGlow,
+        )
+    }
+
+    // Glowing dark obsidian LED screen surface
+    val screenPath = Path().apply {
+        moveTo(pTL.x, pTL.y)
+        lineTo(pTR.x, pTR.y)
+        lineTo(pBR.x, pBR.y)
+        lineTo(pBL.x, pBL.y)
+        close()
+    }
+    drawPath(
+        path = screenPath,
+        brush = Brush.linearGradient(
+            colors = listOf(Color(0xFF070B1E), Color(0xFF171E47), Color(0xFF0C1532)),
+            start = pTL,
+            end = pBR,
+        ),
+        alpha = cam.alpha,
+    )
+    drawPath(screenPath, color = Color(0xFF38BDF8).copy(alpha = 0.72f * cam.alpha), style = Stroke(width = 1.6f))
+
+    // Animated chasing LED perimeter bulbs along top & bottom edges of screen
+    val chasePhase = timeSec * 5.2f
+    for (ci in 0..11) {
+        val t = ci / 11f
+        val bulbGlow = (sin((chasePhase - ci * 0.65f).toDouble()).toFloat() * 0.5f + 0.5f)
+        val col = if (ci % 2 == 0) Color(0xFF38BDF8) else Color(0xFFFBBF24)
+        val topDot = Offset(pTL.x + (pTR.x - pTL.x) * t, pTL.y + (pTR.y - pTL.y) * t)
+        val botDot = Offset(pBL.x + (pBR.x - pBL.x) * t, pBL.y + (pBR.y - pBL.y) * t)
+        drawCircle(col.copy(alpha = (0.35f + bulbGlow * 0.65f) * cam.alpha), radius = (cam.unit * 0.036f).coerceIn(1.2f, 2.5f), center = topDot)
+        drawCircle(col.copy(alpha = (0.35f + (1f - bulbGlow) * 0.65f) * cam.alpha), radius = (cam.unit * 0.036f).coerceIn(1.2f, 2.5f), center = botDot)
+    }
+
+    // Clipped 3D-skewed animated LED screen interior ("Museng Clone" + "By Griez")
+    val slope = ((pTR.y - pTL.y) / screenW).coerceIn(-0.92f, 0.92f)
+    drawIntoCanvas { canvas ->
+        val clipPath = android.graphics.Path().apply {
+            moveTo(pTL.x, pTL.y)
+            lineTo(pTR.x, pTR.y)
+            lineTo(pBR.x, pBR.y)
+            lineTo(pBL.x, pBL.y)
+            close()
+        }
+        canvas.nativeCanvas.save()
+        canvas.nativeCanvas.clipPath(clipPath)
+        canvas.nativeCanvas.translate(pTL.x, pTL.y)
+        canvas.nativeCanvas.skew(0f, slope)
+
+        // Animated sweeping cyan-purple aurora ribbon inside LED display
+        val sweepPos = ((timeSec * 0.42f) % 1.4f - 0.2f) * screenW
+        val wavePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                sweepPos - screenW * 0.30f, 0f,
+                sweepPos + screenW * 0.30f, screenH_px,
+                intArrayOf(0x0038BDF8, 0x4438BDF8, 0x55A855F7, 0x00A855F7),
+                null,
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.nativeCanvas.drawRect(0f, 0f, screenW, screenH_px, wavePaint)
+
+        // Subtle horizontal animated spectrum equalizer bars along bottom edge
+        val barPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x5538BDF8
+        }
+        val barCount = 18
+        val barGap = screenW / barCount.toFloat()
+        for (bi in 0 until barCount) {
+            val bh = screenH_px * (0.06f + 0.10f * (sin((timeSec * 4.5f + bi * 0.7f).toDouble()).toFloat() * 0.5f + 0.5f))
+            canvas.nativeCanvas.drawRect(
+                bi * barGap + barGap * 0.2f,
+                screenH_px - bh,
+                (bi + 1) * barGap - barGap * 0.2f,
+                screenH_px,
+                barPaint,
+            )
+        }
+
+        // Smooth continuous animated marquee text ("Museng Clone" + "By Griez")
+        val titleSize = (screenH_px * 0.27f).coerceIn(8f, 34f)
+        val subSize = (screenH_px * 0.19f).coerceIn(6.5f, 24f)
+
+        val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = titleSize
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            textAlign = android.graphics.Paint.Align.CENTER
+            alpha = (cam.alpha * 255).toInt()
+            setShadowLayer(4f, 0f, 0f, 0xFF38BDF8.toInt())
+        }
+        val subPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFBBF24.toInt()
+            textSize = subSize
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            textAlign = android.graphics.Paint.Align.CENTER
+            alpha = (cam.alpha * 255).toInt()
+            setShadowLayer(3f, 0f, 0f, 0xFFF59E0B.toInt())
+        }
+
+        val titleStr = "Museng Clone"
+        val subStr = "By Griez"
+        val titleW = titlePaint.measureText(titleStr)
+        val cycleW = maxOf(screenW * 1.15f, titleW + screenW * 0.45f)
+        val scrollOff = (timeSec * (screenW * 0.34f)) % cycleW
+        val bobY = sin((timeSec * 2.6f).toDouble()).toFloat() * (screenH_px * 0.032f)
+
+        // Draw seamless looping marquee copies so text is ALWAYS cleanly visible while gliding smoothly!
+        for (copy in 0..1) {
+            val cx = screenW * 0.5f - scrollOff + copy * cycleW
+            if (cx + titleW * 0.6f >= -20f && cx - titleW * 0.6f <= screenW + 20f) {
+                val yTitle = screenH_px * 0.42f + bobY
+                val ySub = screenH_px * 0.72f + bobY * 0.7f
+                canvas.nativeCanvas.drawText(titleStr, cx, yTitle, titlePaint)
+                canvas.nativeCanvas.drawText(subStr, cx, ySub, subPaint)
+            }
+        }
+
+        canvas.nativeCanvas.restore()
+    }
+}
+
+/**
+ * Photorealistic 3D architectural cobra-head streetlamp:
+ * - Ground contact AO & sun-angled directional pole/luminaire cast shadow
+ * - Concrete anchor pedestal + bolted cast-iron collar & inspection hatch
+ * - Tapered 3D cylindrical gunmetal steel mast with brushed specular rim & stepped ring collars
+ * - Curved gooseneck cantilever arm with structural diagonal brace & die-cast cobra-head LED luminaire
+ * - Volumetric atmospheric light cone, warm amber LED bloom & wet-asphalt specular pool at night/dusk/rain
+ */
+fun DrawScope.drawRealisticStreetLamp(
+    cam: IsoCamera,
+    x: Float,
+    y: Float,
+    groundZ: Float,
+    armDirX: Float = 1f,
+    poleHeight: Float = 3.22f,
+    timeSec: Float = 0f,
+    isRain: Boolean = false,
+) {
+    val lightIntensity = when {
+        cam.isNight -> 1.0f
+        isRain -> 0.78f
+        cam.warmTint > 0.22f || cam.coolTint > 0.22f -> 0.52f
+        else -> 0f
+    }
+
+    val armReach = 1.08f
+    val lampX = x + armDirX * armReach
+    val headZ = groundZ + poleHeight + 0.18f
+
+    // 1. Ground contact AO + daytime angled cast shadow on pavement/asphalt
+    drawIsoShadowOval(cam, x, y, groundZ + 0.011f, rx = 0.34f, ry = 0.26f, alpha = 0.26f)
+    if (!cam.isNight && !isRain) {
+        val shBase = cam.project(x, y, groundZ + 0.013f)
+        val shTipX = x + cam.sunShiftX * 2.45f
+        val shTipY = y + cam.sunShiftY * 2.45f
+        val shTip = cam.project(shTipX, shTipY, groundZ + 0.013f)
+        val shArm = cam.project(shTipX + armDirX * 0.72f, shTipY + 0.12f, groundZ + 0.013f)
+        val shadowCol = Color(0xFF0F172A).copy(alpha = 0.17f * cam.alpha)
+        drawLine(shadowCol, shBase, shTip, strokeWidth = (cam.unit * 0.08f).coerceAtLeast(2.0f), cap = StrokeCap.Round)
+        drawLine(shadowCol, shTip, shArm, strokeWidth = (cam.unit * 0.055f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
+        drawIsoShadowOval(cam, shTipX + armDirX * 0.78f, shTipY + 0.12f, groundZ + 0.013f, rx = 0.24f, ry = 0.14f, alpha = 0.14f)
+    }
+
+    // 2. Volumetric asphalt light pool & wet-street rain reflection BEFORE drawing pole over it
+    val groundSpot = cam.project(lampX, y, groundZ + 0.016f)
+    val lensCenter = cam.project(lampX, y, headZ - 0.06f)
+    if (lightIntensity > 0f) {
+        val outerR = (cam.unit * 2.65f).coerceAtLeast(28f)
+        val innerR = (cam.unit * 1.15f).coerceAtLeast(13f)
+        // Wide warm amber illumination pool on asphalt road
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFDE68A).copy(alpha = 0.28f * lightIntensity * cam.alpha),
+                    Color(0xFFF59E0B).copy(alpha = 0.12f * lightIntensity * cam.alpha),
+                    Color.Transparent,
+                ),
+                center = groundSpot,
+                radius = outerR,
+            ),
+            topLeft = Offset(groundSpot.x - outerR, groundSpot.y - outerR * 0.56f),
+            size = Size(outerR * 2f, outerR * 1.12f),
+        )
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFBEB).copy(alpha = 0.34f * lightIntensity * cam.alpha),
+                    Color(0xFFFBBF24).copy(alpha = 0.14f * lightIntensity * cam.alpha),
+                    Color.Transparent,
+                ),
+                center = groundSpot,
+                radius = innerR,
+            ),
+            topLeft = Offset(groundSpot.x - innerR, groundSpot.y - innerR * 0.56f),
+            size = Size(innerR * 2f, innerR * 1.12f),
+        )
+
+        // Wet asphalt shimmer streaks when raining
+        if (isRain) {
+            for (ri in -2..2) {
+                val shimmer = 0.45f + 0.55f * (sin((timeSec * 3.1f + y + ri * 1.3f).toDouble()).toFloat() * 0.5f + 0.5f)
+                val sx = groundSpot.x + ri * innerR * 0.26f
+                val sy0 = groundSpot.y - innerR * 0.16f
+                val sy1 = groundSpot.y + innerR * 0.34f
+                drawLine(
+                    color = Color(0xFFFEF08A).copy(alpha = 0.22f * shimmer * cam.alpha),
+                    start = Offset(sx, sy0),
+                    end = Offset(sx, sy1),
+                    strokeWidth = (cam.unit * 0.032f).coerceAtLeast(1.2f),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        // Translucent volumetric atmospheric light cone descending from luminaire lens
+        val coneTopHalf = (cam.unit * 0.11f).coerceAtLeast(2.5f)
+        val coneBotHalf = (cam.unit * 1.35f).coerceAtLeast(16f)
+        val conePath = Path().apply {
+            moveTo(lensCenter.x - coneTopHalf, lensCenter.y)
+            lineTo(lensCenter.x + coneTopHalf, lensCenter.y)
+            lineTo(groundSpot.x + coneBotHalf, groundSpot.y)
+            lineTo(groundSpot.x - coneBotHalf, groundSpot.y)
+            close()
+        }
+        drawPath(
+            path = conePath,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFFEF08A).copy(alpha = 0.22f * lightIntensity * cam.alpha),
+                    Color(0xFFFDE68A).copy(alpha = 0.08f * lightIntensity * cam.alpha),
+                    Color.Transparent,
+                ),
+                startY = lensCenter.y,
+                endY = groundSpot.y,
+            ),
+        )
+    }
+
+    // 3. Fluted concrete base pedestal & bolted steel anchor flange
+    drawIsoBox(
+        cam = cam,
+        x = x - 0.15f, y = y - 0.15f, z = groundZ,
+        dx = 0.30f, dy = 0.30f, dz = 0.16f,
+        topColor = Color(0xFFE2E8F0),
+        leftColor = Color(0xFFCBD5E1),
+        rightColor = Color(0xFF94A3B8),
+        strokeColor = Color(0x280F172A),
+    )
+    drawIsoBox(
+        cam = cam,
+        x = x - 0.10f, y = y - 0.10f, z = groundZ + 0.16f,
+        dx = 0.20f, dy = 0.20f, dz = 0.08f,
+        topColor = Color(0xFF475569),
+        leftColor = Color(0xFF334155),
+        rightColor = Color(0xFF1E293B),
+    )
+
+    // 4. Tapered 3D cylindrical gunmetal steel pole with specular highlight & decorative collars
+    val pBase = cam.project(x, y, groundZ + 0.23f)
+    val pCollar = cam.project(x, y, groundZ + 0.88f)
+    val pTop = cam.project(x, y, groundZ + poleHeight)
+
+    val sleeveW = (cam.unit * 0.115f).coerceAtLeast(3.0f)
+    val midW = (cam.unit * 0.082f).coerceAtLeast(2.2f)
+    val topW = (cam.unit * 0.058f).coerceAtLeast(1.6f)
+
+    // Lower fluted pedestal shaft
+    val lowerPath = Path().apply {
+        moveTo(pBase.x - sleeveW * 0.52f, pBase.y)
+        lineTo(pBase.x + sleeveW * 0.52f, pBase.y)
+        lineTo(pCollar.x + midW * 0.52f, pCollar.y)
+        lineTo(pCollar.x - midW * 0.52f, pCollar.y)
+        close()
+    }
+    drawPath(
+        path = lowerPath,
+        brush = Brush.horizontalGradient(
+            colors = listOf(
+                Color(0xFF1E293B).applyMood(cam),
+                Color(0xFF64748B).applyMood(cam),
+                Color(0xFF94A3B8).applyMood(cam),
+                Color(0xFF334155).applyMood(cam),
+            ),
+            startX = pBase.x - sleeveW * 0.52f,
+            endX = pBase.x + sleeveW * 0.52f,
+        ),
+    )
+
+    // Tapered upper mast shaft
+    val upperPath = Path().apply {
+        moveTo(pCollar.x - midW * 0.46f, pCollar.y)
+        lineTo(pCollar.x + midW * 0.46f, pCollar.y)
+        lineTo(pTop.x + topW * 0.46f, pTop.y)
+        lineTo(pTop.x - topW * 0.46f, pTop.y)
+        close()
+    }
+    drawPath(
+        path = upperPath,
+        brush = Brush.horizontalGradient(
+            colors = listOf(
+                Color(0xFF273449).applyMood(cam),
+                Color(0xFF75859B).applyMood(cam),
+                Color(0xFFCBD5E1).applyMood(cam),
+                Color(0xFF334155).applyMood(cam),
+            ),
+            startX = pCollar.x - midW * 0.5f,
+            endX = pCollar.x + midW * 0.5f,
+        ),
+    )
+
+    // Decorative cast-iron ring collars + small inspection hatch plate
+    val collarCol = Color(0xFF1E293B).applyMood(cam)
+    val ringRim = Color(0xFF94A3B8).applyMood(cam)
+    drawLine(collarCol, Offset(pCollar.x - midW * 0.72f, pCollar.y), Offset(pCollar.x + midW * 0.72f, pCollar.y), strokeWidth = (cam.unit * 0.055f).coerceAtLeast(1.8f), cap = StrokeCap.Round)
+    drawLine(ringRim, Offset(pCollar.x - midW * 0.55f, pCollar.y - 1f), Offset(pCollar.x + midW * 0.35f, pCollar.y - 1f), strokeWidth = 1.0f, cap = StrokeCap.Round)
+    drawLine(collarCol, Offset(pTop.x - topW * 0.75f, pTop.y + 1f), Offset(pTop.x + topW * 0.75f, pTop.y + 1f), strokeWidth = (cam.unit * 0.045f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
+
+    // 5. Curved gooseneck cantilever mast arm & diagonal support strut
+    val armRoot = cam.project(x, y, groundZ + poleHeight - 0.14f)
+    val armCtrl = cam.project(x + armDirX * 0.42f, y, groundZ + poleHeight + 0.34f)
+    val armNeck = cam.project(x + armDirX * 0.84f, y, headZ + 0.02f)
+    val braceRoot = cam.project(x, y, groundZ + poleHeight - 0.52f)
+    val braceTip = cam.project(x + armDirX * 0.42f, y, groundZ + poleHeight + 0.14f)
+
+    val armStroke = (cam.unit * 0.052f).coerceAtLeast(1.8f)
+    drawLine(Color(0xFF334155).applyMood(cam), braceRoot, braceTip, strokeWidth = (armStroke * 0.65f).coerceAtLeast(1.2f), cap = StrokeCap.Round)
+
+    val armPath = Path().apply {
+        moveTo(armRoot.x, armRoot.y)
+        quadraticTo(armCtrl.x, armCtrl.y, armNeck.x, armNeck.y)
+    }
+    drawPath(armPath, color = Color(0xFF334155).applyMood(cam), style = Stroke(width = armStroke, cap = StrokeCap.Round))
+    drawPath(armPath, color = Color(0xFF94A3B8).copy(alpha = 0.65f * cam.alpha), style = Stroke(width = (armStroke * 0.35f).coerceAtLeast(0.8f), cap = StrokeCap.Round))
+
+    // 6. Die-cast aluminum cobra-head LED luminaire housing + recessed glass diffuser
+    val headBackTop = cam.project(x + armDirX * 0.80f, y, headZ + 0.10f)
+    val headFrontTop = cam.project(x + armDirX * 1.24f, y, headZ + 0.06f)
+    val headFrontBot = cam.project(x + armDirX * 1.22f, y, headZ - 0.04f)
+    val headBackBot = cam.project(x + armDirX * 0.82f, y, headZ - 0.03f)
+    val halfThickY = (cam.unit * 0.068f).coerceAtLeast(2.0f)
+
+    val hoodPath = Path().apply {
+        moveTo(headBackTop.x, headBackTop.y - halfThickY * 0.45f)
+        lineTo(headFrontTop.x, headFrontTop.y - halfThickY * 0.55f)
+        lineTo(headFrontBot.x, headFrontBot.y + halfThickY * 0.35f)
+        lineTo(headBackBot.x, headBackBot.y + halfThickY * 0.30f)
+        close()
+    }
+    drawPath(
+        path = hoodPath,
+        brush = Brush.verticalGradient(
+            colors = listOf(Color(0xFF64748B).applyMood(cam), Color(0xFF1E293B).applyMood(cam)),
+            startY = minOf(headBackTop.y, headFrontTop.y) - halfThickY,
+            endY = maxOf(headBackBot.y, headFrontBot.y) + halfThickY,
+        ),
+    )
+    // Specular cooling-fin spine along top of cobra-head housing
+    drawLine(
+        color = Color(0xFFCBD5E1).copy(alpha = 0.72f * cam.alpha),
+        start = Offset(headBackTop.x, headBackTop.y - halfThickY * 0.32f),
+        end = Offset(headFrontTop.x, headFrontTop.y - halfThickY * 0.38f),
+        strokeWidth = 1.2f,
+        cap = StrokeCap.Round,
+    )
+
+    // Glowing LED glass diffuser plate + warm night/rain bloom halo
+    if (lightIntensity > 0f) {
+        val bloomR = (cam.unit * 0.92f).coerceAtLeast(13f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFBEB).copy(alpha = 0.85f * lightIntensity * cam.alpha),
+                    Color(0xFFFDE047).copy(alpha = 0.36f * lightIntensity * cam.alpha),
+                    Color.Transparent,
+                ),
+                center = lensCenter,
+                radius = bloomR,
+            ),
+            radius = bloomR,
+            center = lensCenter,
+        )
+        // Bright recessed LED panel line + hotspot bulb
+        drawLine(
+            color = Color(0xFFFFFBEB).copy(alpha = (0.75f + 0.25f * lightIntensity) * cam.alpha),
+            start = Offset((headBackBot.x + lensCenter.x) * 0.5f, (headBackBot.y + lensCenter.y) * 0.5f + 0.5f),
+            end = Offset((headFrontBot.x + lensCenter.x) * 0.5f, (headFrontBot.y + lensCenter.y) * 0.5f + 0.5f),
+            strokeWidth = (cam.unit * 0.085f).coerceAtLeast(2.4f),
+            cap = StrokeCap.Round,
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.95f * cam.alpha),
+            radius = (cam.unit * 0.072f).coerceAtLeast(2.2f),
+            center = lensCenter,
+        )
+    } else {
+        // Crisp frosted daytime LED lens glass
+        drawLine(
+            color = Color(0xFFE2E8F0).applyMood(cam),
+            start = Offset((headBackBot.x + lensCenter.x) * 0.5f, (headBackBot.y + lensCenter.y) * 0.5f + 0.5f),
+            end = Offset((headFrontBot.x + lensCenter.x) * 0.5f, (headFrontBot.y + lensCenter.y) * 0.5f + 0.5f),
+            strokeWidth = (cam.unit * 0.068f).coerceAtLeast(1.8f),
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/**
  * Refined indoor architectural potted plant (monstera/fiddle leaf/palm) for lobbies, cafes, offices.
  */
 fun DrawScope.drawIndoorPlant(
@@ -347,15 +1093,35 @@ fun DrawScope.drawRealisticCharacter(
     isDimmed: Boolean,
     label: String?,
     showLabel: Boolean,
+    timeSec: Float = 0f,
+    isTalking: Boolean = false,
+    isToiletPose: Boolean = false,
+    isWashingHands: Boolean = false,
+    facingDx: Float = 0f,
+    facingDy: Float = 1f,
 ) {
     val alpha = (if (isDimmed) 0.26f else 1f) * cam.alpha
     val cCam = cam.copy(alpha = alpha)
 
-    // Subtle walk bounce or calm standing breath
+    // Subtle walk bounce, expressive talk nod, or calm standing breath
     val swing = if (isWalking) sin(walkPhase.toDouble()).toFloat() else 0f
-    val bob = if (isWalking) kotlin.math.abs(sin(walkPhase.toDouble()).toFloat()) * 0.026f else sin(walkPhase * 0.5).toFloat() * 0.008f
+    val talkWave = if (isTalking) sin((timeSec * 7.8f + slotId * 1.3f).toDouble()).toFloat() else 0f
+    val bob = when {
+        isToiletPose -> 0f
+        isWalking -> kotlin.math.abs(sin(walkPhase.toDouble()).toFloat()) * 0.026f
+        isTalking -> kotlin.math.abs(talkWave) * 0.012f
+        else -> sin(walkPhase * 0.5).toFloat() * 0.008f
+    }
 
     val footBase = cam.project(x, y, z)
+    val lookTarget = cam.project(x + facingDx, y + facingDy, z)
+    val rawLookDx = lookTarget.x - footBase.x
+    val lookSign = when {
+        rawLookDx > 0.8f -> 1f
+        rawLookDx < -0.8f -> -1f
+        else -> if (slotId % 2 == 0) 0.6f else -0.6f
+    }
+
     // Crisp contact occlusion + soft angled architectural figure shadow
     drawDirectionalShadow(cCam, x, y, z + 0.01f, rx = 0.42f, ry = 0.26f, alpha = 0.20f, shiftScale = 0.68f)
     drawIsoShadowOval(cCam, x, y, z + 0.012f, rx = 0.20f, ry = 0.14f, alpha = 0.28f)
@@ -377,14 +1143,15 @@ fun DrawScope.drawRealisticCharacter(
         )
     }
 
-    // Refined anatomical heights (total ~1.04 iso units -> tall, elegant architectural silhouette!)
-    val pelvis = cam.project(x, y, z + 0.46f + bob)
-    val waist = cam.project(x, y, z + 0.54f + bob)
-    val chest = cam.project(x, y, z + 0.72f + bob)
-    val shoulderY = z + 0.76f + bob
+    // Refined anatomical heights (lowered when sitting in toilet stall!)
+    val sitDrop = if (isToiletPose) 0.17f else 0f
+    val pelvis = cam.project(x, y, z + 0.46f - sitDrop + bob)
+    val waist = cam.project(x, y, z + 0.54f - sitDrop * 0.92f + bob)
+    val chest = cam.project(x, y, z + 0.72f - sitDrop * 0.85f + bob)
+    val shoulderY = z + 0.76f - sitDrop * 0.82f + bob
     val shoulder = cam.project(x, y, shoulderY)
-    val neck = cam.project(x, y, z + 0.84f + bob)
-    val headCenter = cam.project(x, y, z + 0.93f + bob)
+    val neck = cam.project(x, y, z + 0.84f - sitDrop * 0.80f + bob)
+    val headCenter = cam.project(x, y, z + 0.93f - sitDrop * 0.78f + bob + if (isTalking) talkWave * 0.006f else 0f)
 
     val legStroke = (cam.unit * 0.068f).coerceAtLeast(1.8f)
     val armStroke = (cam.unit * 0.050f).coerceAtLeast(1.4f)
@@ -408,23 +1175,50 @@ fun DrawScope.drawRealisticCharacter(
     val shirtLit = shirtColor.mixWith(Color.White, 0.18f).applyMood(cCam)
     val hair = hairColor.applyMood(cCam)
 
-    // Back arm (behind torso)
+    // Back arm (behind torso, or raised slightly when talking / reaching forward when washing hands)
     val backShoulder = Offset(shoulder.x - shoulderHalfW * 0.88f, shoulder.y + 1f)
-    val backElbow = Offset(backShoulder.x - shoulderHalfW * 0.35f - swing * cam.unit * 0.05f, chest.y + cam.unit * 0.10f)
-    val backHand = Offset(backElbow.x - swing * cam.unit * 0.08f, pelvis.y + cam.unit * 0.04f)
+    val backElbow: Offset
+    val backHand: Offset
+    when {
+        isWashingHands -> {
+            val washRub = sin((timeSec * 13f + slotId).toDouble()).toFloat() * 0.035f
+            backElbow = Offset(backShoulder.x + lookSign * cam.unit * 0.06f, chest.y + cam.unit * 0.08f)
+            backHand = cam.project(x + facingDx * 0.20f + washRub, y + facingDy * 0.20f, z + 0.50f)
+        }
+        isTalking -> {
+            backElbow = Offset(backShoulder.x - shoulderHalfW * 0.35f, chest.y + cam.unit * 0.06f)
+            backHand = Offset(backElbow.x + lookSign * cam.unit * 0.09f, chest.y - talkWave * cam.unit * 0.06f)
+        }
+        isToiletPose -> {
+            backElbow = Offset(backShoulder.x - shoulderHalfW * 0.22f, chest.y + cam.unit * 0.07f)
+            backHand = cam.project(x + facingDx * 0.09f, y + facingDy * 0.09f, z + 0.34f)
+        }
+        else -> {
+            backElbow = Offset(backShoulder.x - shoulderHalfW * 0.35f - swing * cam.unit * 0.05f, chest.y + cam.unit * 0.10f)
+            backHand = Offset(backElbow.x - swing * cam.unit * 0.08f, pelvis.y + cam.unit * 0.04f)
+        }
+    }
     drawLine(shirtShade, backShoulder, backElbow, strokeWidth = armStroke, cap = StrokeCap.Round)
     drawLine(shirtShade, backElbow, backHand, strokeWidth = armStroke * 0.88f, cap = StrokeCap.Round)
     drawCircle(skinShade, radius = armStroke * 0.48f, center = backHand)
 
-    // Articulated back & front legs with knees and shoes
-    val strideA = swing * 0.12f
-    val liftA = if (swing > 0) swing * 0.04f else 0f
-    val strideB = -swing * 0.12f
-    val liftB = if (swing < 0) -swing * 0.04f else 0f
+    // Articulated back & front legs with seated toilet knees or normal walking stride
+    val strideA = if (isToiletPose || isWashingHands) 0f else swing * 0.12f
+    val liftA = if (!isToiletPose && swing > 0) swing * 0.04f else 0f
+    val strideB = if (isToiletPose || isWashingHands) 0f else -swing * 0.12f
+    val liftB = if (!isToiletPose && swing < 0) -swing * 0.04f else 0f
 
     val backHip = Offset(pelvis.x - hipHalfW * 0.55f, pelvis.y)
-    val backKnee = cam.project(x - 0.03f + strideB * 0.55f, y - 0.02f, z + 0.24f + liftB * 0.5f)
-    val backFoot = cam.project(x - 0.04f + strideB, y - 0.02f, z + 0.025f + liftB)
+    val backKnee = if (isToiletPose) {
+        cam.project(x - 0.04f + facingDx * 0.15f, y - 0.02f + facingDy * 0.15f, z + 0.27f)
+    } else {
+        cam.project(x - 0.03f + strideB * 0.55f, y - 0.02f, z + 0.24f + liftB * 0.5f)
+    }
+    val backFoot = if (isToiletPose) {
+        cam.project(x - 0.04f + facingDx * 0.16f, y - 0.02f + facingDy * 0.16f, z + 0.025f)
+    } else {
+        cam.project(x - 0.04f + strideB, y - 0.02f, z + 0.025f + liftB)
+    }
     drawLine(pantsBack, backHip, backKnee, strokeWidth = legStroke, cap = StrokeCap.Round)
     drawLine(pantsBack, backKnee, backFoot, strokeWidth = legStroke * 0.86f, cap = StrokeCap.Round)
     drawRoundRect(
@@ -435,8 +1229,16 @@ fun DrawScope.drawRealisticCharacter(
     )
 
     val frontHip = Offset(pelvis.x + hipHalfW * 0.55f, pelvis.y)
-    val frontKnee = cam.project(x + 0.03f + strideA * 0.55f, y + 0.02f, z + 0.24f + liftA * 0.5f)
-    val frontFoot = cam.project(x + 0.04f + strideA, y + 0.02f, z + 0.025f + liftA)
+    val frontKnee = if (isToiletPose) {
+        cam.project(x + 0.04f + facingDx * 0.15f, y + 0.02f + facingDy * 0.15f, z + 0.27f)
+    } else {
+        cam.project(x + 0.03f + strideA * 0.55f, y + 0.02f, z + 0.24f + liftA * 0.5f)
+    }
+    val frontFoot = if (isToiletPose) {
+        cam.project(x + 0.04f + facingDx * 0.16f, y + 0.02f + facingDy * 0.16f, z + 0.025f)
+    } else {
+        cam.project(x + 0.04f + strideA, y + 0.02f, z + 0.025f + liftA)
+    }
     drawLine(pantsFront, frontHip, frontKnee, strokeWidth = legStroke, cap = StrokeCap.Round)
     drawLine(pantsFront, frontKnee, frontFoot, strokeWidth = legStroke * 0.86f, cap = StrokeCap.Round)
     drawRoundRect(
@@ -475,13 +1277,48 @@ fun DrawScope.drawRealisticCharacter(
     }
     drawPath(collarPath, color = Color.White.copy(alpha = 0.82f * alpha))
 
-    // Front swinging arm + hand
+    // Front swinging / gesturing / handwashing arm + hand
     val frontShoulder = Offset(shoulder.x + shoulderHalfW * 0.85f, shoulder.y + 1.2f)
-    val frontElbow = Offset(frontShoulder.x + shoulderHalfW * 0.28f + swing * cam.unit * 0.05f, chest.y + cam.unit * 0.11f)
-    val frontHand = Offset(frontElbow.x + swing * cam.unit * 0.08f, pelvis.y + cam.unit * 0.05f)
+    val frontElbow: Offset
+    val frontHand: Offset
+    when {
+        isWashingHands -> {
+            val washRub = cos((timeSec * 13f + slotId).toDouble()).toFloat() * 0.035f
+            frontElbow = Offset(frontShoulder.x + lookSign * cam.unit * 0.08f, chest.y + cam.unit * 0.09f)
+            frontHand = cam.project(x + facingDx * 0.22f - washRub, y + facingDy * 0.22f, z + 0.50f)
+        }
+        isTalking -> {
+            frontElbow = Offset(frontShoulder.x + lookSign * cam.unit * 0.08f, chest.y + cam.unit * 0.07f)
+            frontHand = Offset(frontElbow.x + lookSign * cam.unit * 0.14f, chest.y - cam.unit * 0.03f + talkWave * cam.unit * 0.08f)
+        }
+        isToiletPose -> {
+            frontElbow = Offset(frontShoulder.x + shoulderHalfW * 0.18f, chest.y + cam.unit * 0.08f)
+            frontHand = cam.project(x + facingDx * 0.10f, y + facingDy * 0.10f, z + 0.34f)
+        }
+        else -> {
+            frontElbow = Offset(frontShoulder.x + shoulderHalfW * 0.28f + swing * cam.unit * 0.05f, chest.y + cam.unit * 0.11f)
+            frontHand = Offset(frontElbow.x + swing * cam.unit * 0.08f, pelvis.y + cam.unit * 0.05f)
+        }
+    }
     drawLine(shirt, frontShoulder, frontElbow, strokeWidth = armStroke, cap = StrokeCap.Round)
     drawLine(shirtLit, frontElbow, frontHand, strokeWidth = armStroke * 0.88f, cap = StrokeCap.Round)
     drawCircle(skin, radius = armStroke * 0.48f, center = frontHand)
+
+    // Sparkling water droplets while washing hands!
+    if (isWashingHands) {
+        for (wi in 0..2) {
+            val wp = (timeSec * 2.8f + wi * 0.33f) % 1f
+            val dropPos = Offset(
+                (frontHand.x + backHand.x) * 0.5f + sin((wi * 2.2f + timeSec * 9f).toDouble()).toFloat() * 4f,
+                frontHand.y + wp * cam.unit * 0.18f,
+            )
+            drawCircle(
+                color = Color(0xFF7DD3FC).copy(alpha = (1f - wp) * 0.85f * alpha),
+                radius = (cam.unit * 0.036f).coerceAtLeast(1.4f),
+                center = dropPos,
+            )
+        }
+    }
 
     // Subtle neck connector
     val neckW = (cam.unit * 0.055f).coerceAtLeast(1.4f)
@@ -499,6 +1336,28 @@ fun DrawScope.drawRealisticCharacter(
         topLeft = Offset(headCenter.x - headRx, headCenter.y - headRy),
         size = Size(headRx * 2f, headRy * 2f),
     )
+
+    // Subtle directional eyes & lively mouth when talking
+    val gazeShiftX = lookSign * headRx * 0.26f
+    val eyeR = (headRx * 0.13f).coerceAtLeast(0.8f)
+    drawCircle(
+        color = Color(0xFF0F172A).copy(alpha = 0.78f * alpha),
+        radius = eyeR,
+        center = Offset(headCenter.x + gazeShiftX - headRx * 0.22f, headCenter.y - headRy * 0.04f),
+    )
+    drawCircle(
+        color = Color(0xFF0F172A).copy(alpha = 0.78f * alpha),
+        radius = eyeR,
+        center = Offset(headCenter.x + gazeShiftX + headRx * 0.22f, headCenter.y - headRy * 0.04f),
+    )
+    if (isTalking) {
+        val mouthOpen = (kotlin.math.abs(talkWave) * 0.55f + 0.35f) * headRy * 0.26f
+        drawOval(
+            color = Color(0xFF9F1239).copy(alpha = 0.85f * alpha),
+            topLeft = Offset(headCenter.x + gazeShiftX - headRx * 0.22f, headCenter.y + headRy * 0.24f),
+            size = Size(headRx * 0.44f, mouthOpen.coerceAtLeast(1.2f)),
+        )
+    }
 
     // Varied natural hairstyles per slot ID (short crop, bob, side-part, bun/ponytail)
     when (slotId % 4) {
@@ -523,12 +1382,14 @@ fun DrawScope.drawRealisticCharacter(
             // Keep lower face visible
             drawOval(
                 color = skin,
-                topLeft = Offset(headCenter.x - headRx * 0.72f, headCenter.y - headRy * 0.32f),
+                topLeft = Offset(headCenter.x - headRx * 0.72f + gazeShiftX * 0.35f, headCenter.y - headRy * 0.32f),
                 size = Size(headRx * 1.44f, headRy * 1.25f),
             )
+            drawCircle(Color(0xFF0F172A).copy(alpha = 0.75f * alpha), radius = eyeR, center = Offset(headCenter.x + gazeShiftX - headRx * 0.20f, headCenter.y - headRy * 0.04f))
+            drawCircle(Color(0xFF0F172A).copy(alpha = 0.75f * alpha), radius = eyeR, center = Offset(headCenter.x + gazeShiftX + headRx * 0.20f, headCenter.y - headRy * 0.04f))
         }
         2 -> {
-            // Ponytail / bun silhouette
+            // Ponytail / bun silhouette (points opposite facing direction!)
             drawArc(
                 color = hair,
                 startAngle = 175f,
@@ -537,7 +1398,7 @@ fun DrawScope.drawRealisticCharacter(
                 topLeft = Offset(headCenter.x - headRx * 1.06f, headCenter.y - headRy * 1.10f),
                 size = Size(headRx * 2.12f, headRy * 1.42f),
             )
-            drawCircle(hair.shade(0.85f), radius = headRx * 0.56f, center = Offset(headCenter.x - headRx * 1.0f, headCenter.y - headRy * 0.35f))
+            drawCircle(hair.shade(0.85f), radius = headRx * 0.56f, center = Offset(headCenter.x - lookSign * headRx * 0.96f, headCenter.y - headRy * 0.35f))
         }
         else -> {
             // Crisp side-parted volume
