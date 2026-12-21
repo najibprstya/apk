@@ -195,6 +195,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     private data class QueuedBubble(
         val slotId: Int,
+        val partnerSlotId: Int?,
         val text: String,
         val tag: String,
         val kind: BubbleKind,
@@ -205,10 +206,38 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private var speakerCursor = 0
     private var chatterTick = 0
     private val pendingChatTurns = ArrayDeque<QueuedBubble>()
+    @Volatile
+    private var livePresences: Map<Int, CharacterPresence> = emptyMap()
     private var lofiSleepJob: kotlinx.coroutines.Job? = null
-    private var consecutiveYtErrors = 0
     private val lofiEngine: LofiAudioEngine by lazy {
         LofiAudioEngine(scope = viewModelScope)
+    }
+
+    fun updateCharacterPresences(snapshot: Map<Int, CharacterPresence>) {
+        livePresences = snapshot
+    }
+
+    private fun arePhysicallyClose(aId: Int, bId: Int, maxDist: Float = 4.8f): Boolean {
+        val pa = livePresences[aId] ?: return false
+        val pb = livePresences[bId] ?: return false
+        if (pa.isToiletPose || pb.isToiletPose) return false
+        val d = kotlin.math.hypot(pa.x - pb.x, pa.y - pb.y)
+        if (d > maxDist) return false
+        return pa.zone == pb.zone || d <= 3.1f
+    }
+
+    private fun findNearbyConversationPairs(awake: List<AccountSlot>): List<Pair<AccountSlot, AccountSlot>> {
+        val pairs = mutableListOf<Pair<AccountSlot, AccountSlot>>()
+        for (i in 0 until awake.size) {
+            val a = awake[i]
+            for (j in i + 1 until awake.size) {
+                val b = awake[j]
+                if (arePhysicallyClose(a.id, b.id, maxDist = 4.8f)) {
+                    pairs += a to b
+                }
+            }
+        }
+        return pairs
     }
 
     private val gossipLeadIns = listOf(
@@ -390,11 +419,15 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     awake.any { it.id == bubble.slotId }
             }.toMutableMap()
 
-            // Continue active multi-turn dialogue thread first so coworkers genuinely reply to each other!
+            // Continue active multi-turn dialogue ONLY if both coworkers are still awake & physically nearby!
             if (!initialSeed) {
                 while (pendingChatTurns.isNotEmpty()) {
                     val nextTurn = pendingChatTurns.removeFirst()
                     if (awake.none { it.id == nextTurn.slotId }) continue
+                    val partner = nextTurn.partnerSlotId
+                    if (partner != null && (!awake.any { it.id == partner } || !arePhysicallyClose(nextTurn.slotId, partner, maxDist = 6.2f))) {
+                        continue
+                    }
                     while (kept.size >= 3) {
                         val oldestKey = kept.filterKeys { it != nextTurn.slotId }.minByOrNull { it.value.shownAtMs }?.key
                             ?: break
@@ -418,204 +451,87 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 pendingChatTurns.clear()
             }
 
-            // Start a fresh 2-or-3 turn interactive conversation between two awake coworkers!
-            if (awake.size >= 2) {
-                val chatPartners = awake.filter { state.characterActivities[it.id] == CharacterActivity.CHATTING }
-                val pA: AccountSlot
-                val pB: AccountSlot
-                if (chatPartners.size >= 2 && chatterTick % 2 == 0) {
-                    pA = chatPartners[speakerCursor % chatPartners.size]
-                    pB = chatPartners[(speakerCursor + 1) % chatPartners.size]
-                } else {
-                    pA = awake[speakerCursor % awake.size]
-                    pB = awake[(speakerCursor + 1) % awake.size]
+            // Strictly find pairs who are ACTUALLY standing close in the same room/area!
+            val nearbyPairs = findNearbyConversationPairs(awake)
+            if (nearbyPairs.isNotEmpty()) {
+                // Prioritize pairs who are actively in CHATTING mode
+                val chatPairs = nearbyPairs.filter { (a, b) ->
+                    state.characterActivities[a.id] == CharacterActivity.CHATTING ||
+                        state.characterActivities[b.id] == CharacterActivity.CHATTING
                 }
-                speakerCursor += 2
+                val chosenPool = if (chatPairs.isNotEmpty() && chatterTick % 2 == 0) chatPairs else nearbyPairs
+                val (pA, pB) = chosenPool[speakerCursor % chosenPool.size]
+                speakerCursor++
                 chatterTick++
 
                 val nameA = firstName(pA)
                 val nameB = firstName(pB)
-                var headlineIdx = state.activeHeadlineIndex
+                val presA = livePresences[pA.id]
+                val sharedZone = presA?.zone ?: pA.zone
                 val actA = state.characterActivities[pA.id]
+                val actB = state.characterActivities[pB.id]
                 val hasNews = state.headlines.isNotEmpty()
-
-                val turn1: CharacterBubble
-                if (actA == CharacterActivity.TOILET) {
-                    turn1 = CharacterBubble(
-                        slotId = pA.id,
-                        text = "$nameB, aku ke kamar mandi sebentar ya!",
-                        tag = "TOILET",
-                        kind = BubbleKind.OFFICE,
-                        shownAtMs = now,
-                        durationMs = 5_000L,
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pB.id,
-                            text = "Siap $nameA, jangan lupa cuci tangan ya!",
-                            tag = "BALAS",
-                            kind = BubbleKind.REPLY,
-                        ),
-                    )
-                } else if (hasNews && chatterTick % 2 == 0) {
-                    val item = state.headlines[headlineIdx % state.headlines.size]
-                    headlineIdx = (headlineIdx + 1) % state.headlines.size
-                    turn1 = CharacterBubble(
-                        slotId = pA.id,
-                        text = "$nameB, udah baca berita ${item.source}? ${item.title}",
-                        tag = item.source,
-                        kind = BubbleKind.GOSSIP,
-                        shownAtMs = now,
-                        durationMs = 7_600L,
-                    )
-                    val reactions = listOf(
-                        "Seriusan $nameA?! Baru rame banget tuh, gimana kelanjutannya?",
-                        "Iya nih $nameA, aku juga liat tadi! Rame banget pembahasannya.",
-                        "Waduh $nameA, pantesan dari tadi viral terus di timeline!",
-                        "Wah wajib pantau tuh $nameA! Makasih infonya ya.",
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pB.id,
-                            text = reactions[(chatterTick + pB.id) % reactions.size],
-                            tag = "BALAS",
-                            kind = BubbleKind.REPLY,
-                            durationMs = 6_000L,
-                        ),
-                    )
-                    val followUps = listOf(
-                        "Buka aja papan berita di atas $nameB, masih hangat!",
-                        "Iya $nameB, tiap beberapa menit ada update baru terus.",
-                        "Setuju $nameB, yuk ngobrol sambil cek update berikutnya!",
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pA.id,
-                            text = followUps[(chatterTick + pA.id) % followUps.size],
-                            tag = "LANJUT",
-                            kind = BubbleKind.REPLY,
-                            durationMs = 5_400L,
-                        ),
-                    )
-                } else if (actA == CharacterActivity.BILLIARD || state.characterActivities[pB.id] == CharacterActivity.BILLIARD) {
-                    turn1 = CharacterBubble(
-                        slotId = pA.id,
-                        text = "$nameB, ayo tanding billiard! Siap kena break?",
-                        tag = "BILLIARD",
-                        kind = BubbleKind.OFFICE,
-                        shownAtMs = now,
-                        durationMs = 6_200L,
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pB.id,
-                            text = "Gas $nameA! Lihat nih bola 8 masuk duluan!",
-                            tag = "SAHUT",
-                            kind = BubbleKind.REPLY,
-                        ),
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pA.id,
-                            text = "Wkwk mantap juga aim kamu $nameB!",
-                            tag = "LANJUT",
-                            kind = BubbleKind.REPLY,
-                        ),
-                    )
-                } else if (actA == CharacterActivity.COFFEE || state.characterActivities[pB.id] == CharacterActivity.COFFEE) {
-                    turn1 = CharacterBubble(
-                        slotId = pA.id,
-                        text = "$nameB, mau sekalian dibikinin es kopi susu?",
-                        tag = "KAFE",
-                        kind = BubbleKind.OFFICE,
-                        shownAtMs = now,
-                        durationMs = 6_200L,
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pB.id,
-                            text = "Mau banget $nameA, less sugar ya biar fokus!",
-                            tag = "BALAS",
-                            kind = BubbleKind.REPLY,
-                        ),
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pA.id,
-                            text = "Siap $nameB, langsung aku antar ke meja kamu!",
-                            tag = "LANJUT",
-                            kind = BubbleKind.REPLY,
-                        ),
-                    )
-                } else if (actA == CharacterActivity.SWIMMING || state.characterActivities[pB.id] == CharacterActivity.SWIMMING) {
-                    turn1 = CharacterBubble(
-                        slotId = pA.id,
-                        text = "$nameB, air kolamnya seger banget lho!",
-                        tag = "KOLAM",
-                        kind = BubbleKind.OFFICE,
-                        shownAtMs = now,
-                        durationMs = 6_000L,
-                    )
-                    pendingChatTurns.addLast(
-                        QueuedBubble(
-                            slotId = pB.id,
-                            text = "Tungguin $nameA, aku nyusul nyebur habis beresin kerjaan!",
-                            tag = "SAHUT",
-                            kind = BubbleKind.REPLY,
-                        ),
-                    )
+                val preferNews = hasNews && (chatterTick % 3 == 0)
+                val headline = if (preferNews) state.headlines[state.activeHeadlineIndex % state.headlines.size] else null
+                val nextHeadlineIdx = if (preferNews && hasNews) {
+                    (state.activeHeadlineIndex + 1) % state.headlines.size
                 } else {
-                    val (t1, t2) = when {
-                        state.weatherMode == WeatherMode.HUJAN ->
-                            "$nameB, di luar hujan deras banget, enaknya ngopi ya!" to
-                                "Bener banget $nameA, suara hujannya bikin betah di kantor!"
-                        state.weatherMode == WeatherMode.BADAI ->
-                            "$nameB, petirnya gede banget di luar, aman kan?" to
-                                "Aman $nameA, untung atap kantor kita nyaman banget!"
-                        state.effectivePhase == ResolvedPhase.PAGI ->
-                            "Pagi $nameB! Udah siap ngegas prompt Muse AI hari ini?" to
-                                "Pagi $nameA! Udah siap dong, abis ngopi langsung fokus!"
-                        state.effectivePhase == ResolvedPhase.SORE ->
-                            "Sore $nameB, langitnya cakep ya dari jendela lobi!" to
-                                "Iya $nameA, abis ini istirahat di Chill Room yuk!"
-                        state.effectivePhase == ResolvedPhase.MALAM ->
-                            "$nameB, masih semangat lembur malam nih?" to
-                                "Masih dong $nameA, ditemenin lofi biar gak ngantuk!"
-                        else ->
-                            "$nameB, kerjaan Muse AI kamu aman?" to
-                                "Aman lancar $nameA! Kalau ada ide seru kasih tau ya."
-                    }
-                    turn1 = CharacterBubble(
-                        slotId = pA.id,
-                        text = t1,
-                        tag = "OBROLAN",
-                        kind = BubbleKind.OFFICE,
-                        shownAtMs = now,
-                        durationMs = 6_200L,
-                    )
+                    state.activeHeadlineIndex
+                }
+
+                val scenario = OfficeDialogueBank.pickPairDialogue(
+                    nameA = nameA,
+                    nameB = nameB,
+                    sharedZone = sharedZone,
+                    actA = actA,
+                    actB = actB,
+                    phase = state.effectivePhase,
+                    weather = state.weatherMode,
+                    headline = headline,
+                    seed = chatterTick + pA.id * 7 + pB.id * 13,
+                    preferNews = preferNews,
+                )
+
+                val first = scenario.turns.first()
+                val firstSlot = if (first.fromFirst) pA else pB
+                val turn1 = CharacterBubble(
+                    slotId = firstSlot.id,
+                    text = first.text,
+                    tag = first.tag,
+                    kind = if (preferNews) BubbleKind.GOSSIP else BubbleKind.OFFICE,
+                    shownAtMs = now,
+                    durationMs = first.durationMs,
+                )
+                scenario.turns.drop(1).forEach { t ->
+                    val speaker = if (t.fromFirst) pA else pB
+                    val listener = if (t.fromFirst) pB else pA
                     pendingChatTurns.addLast(
                         QueuedBubble(
-                            slotId = pB.id,
-                            text = t2,
-                            tag = "BALAS",
+                            slotId = speaker.id,
+                            partnerSlotId = listener.id,
+                            text = t.text,
+                            tag = t.tag,
                             kind = BubbleKind.REPLY,
+                            durationMs = t.durationMs,
                         ),
                     )
                 }
 
                 kept.clear()
-                kept[pA.id] = turn1
+                kept[firstSlot.id] = turn1
                 return@update state.copy(
                     activeBubbles = kept,
-                    activeBubbleSlotId = pA.id,
-                    activeHeadlineIndex = headlineIdx,
+                    activeBubbleSlotId = firstSlot.id,
+                    activeHeadlineIndex = nextHeadlineIdx,
                 )
             }
 
-            // Fallback when only 1 awake character
-            val solo = awake.first()
+            // Nobody is currently close enough to chat -> emit a natural SOLO thought (never calling anyone far away!)
+            val solo = awake[speakerCursor % awake.size]
+            speakerCursor++
             chatterTick++
             val soloBubble = buildBubbleFor(solo, state, state.activeHeadlineIndex, now)
+            kept.clear()
             kept[solo.id] = soloBubble
             state.copy(
                 activeBubbles = kept,
@@ -635,125 +551,97 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         headlineIdx: Int,
         now: Long,
     ): CharacterBubble {
-        if (state.characterActivities[slot.id] == CharacterActivity.TOILET) {
-            val bathLine = if (chatterTick % 2 == 0) {
-                "Bentar ya, lagi di kamar mandi!"
-            } else {
-                "Cuci tangan dulu biar tetap higienis!"
-            }
+        val pres = livePresences[slot.id]
+        val zone = pres?.zone ?: slot.zone
+        val act = state.characterActivities[slot.id]
+        if (act == CharacterActivity.TOILET || pres?.isToiletPose == true) {
             return CharacterBubble(
                 slotId = slot.id,
-                text = bathLine,
+                text = "Cuci tangan dulu biar tetap higienis.",
                 tag = "TOILET",
                 kind = BubbleKind.OFFICE,
                 shownAtMs = now,
                 durationMs = 4_800L,
             )
         }
-        val hasNews = state.headlines.isNotEmpty()
-        val roll = chatterTick % 5
-
-        return when {
-            hasNews && roll in listOf(0, 1, 3) -> {
-                val item = state.headlines[headlineIdx % state.headlines.size]
-                val lead = gossipLeadIns[(chatterTick + slot.id) % gossipLeadIns.size]
-                CharacterBubble(
-                    slotId = slot.id,
-                    text = "$lead${item.title}",
-                    tag = item.source,
-                    kind = BubbleKind.GOSSIP,
-                    shownAtMs = now,
-                    durationMs = 7_600L,
-                )
-            }
-            hasNews && roll == 2 -> {
-                CharacterBubble(
-                    slotId = slot.id,
-                    text = replyLines[(chatterTick + slot.id) % replyLines.size],
-                    tag = "BALAS",
-                    kind = BubbleKind.REPLY,
-                    shownAtMs = now,
-                    durationMs = 5_400L,
-                )
-            }
-            else -> {
-                val weatherLine = when (state.weatherMode) {
-                    WeatherMode.HUJAN -> "Di luar lagi hujan nih!"
-                    WeatherMode.BADAI -> "Waduh petirnya gede banget!"
-                    WeatherMode.BERKABUT -> "Berkabut banget ya hari ini"
-                    WeatherMode.BERAWAN -> "Adem nih lagi berawan"
-                    WeatherMode.CERAH -> null
-                }
-                val text = if (weatherLine != null && chatterTick % 2 == 0) {
-                    weatherLine
-                } else {
-                    val pool = when (state.effectivePhase) {
-                        ResolvedPhase.PAGI -> officeMorningLines
-                        ResolvedPhase.SIANG -> officeDayLines
-                        ResolvedPhase.SORE -> officeAfternoonLines
-                        ResolvedPhase.MALAM -> officeNightLines
-                    }
-                    if (!hasNews && chatterTick % 3 == 0) {
-                        "Lagi cek berita viral terbaru nih..."
-                    } else {
-                        pool[(chatterTick + slot.id) % pool.size]
-                    }
-                }
-                CharacterBubble(
-                    slotId = slot.id,
-                    text = text,
-                    tag = if (weatherLine != null && text == weatherLine) "CUACA" else "OBROLAN",
-                    kind = BubbleKind.OFFICE,
-                    shownAtMs = now,
-                    durationMs = 5_800L,
-                )
-            }
-        }
+        val headline = state.headlines.getOrNull(headlineIdx % state.headlines.size.coerceAtLeast(1))
+        val (text, tag) = OfficeDialogueBank.pickSoloThought(
+            zone = zone,
+            activity = act,
+            phase = state.effectivePhase,
+            weather = state.weatherMode,
+            headline = headline,
+            seed = chatterTick + slot.id * 11,
+        )
+        return CharacterBubble(
+            slotId = slot.id,
+            text = text,
+            tag = tag,
+            kind = if (tag == headline?.source) BubbleKind.GOSSIP else BubbleKind.OFFICE,
+            shownAtMs = now,
+            durationMs = 5_800L,
+        )
     }
 
     /**
-     * Triggered when user taps a headline inside the "Hari ini" news drawer:
-     * Immediately sparks a live office conversation about that exact viral headline!
+     * Triggered when user taps a headline inside the news drawer:
+     * Only sparks a 2-person conversation between coworkers who are physically near each other!
      */
     fun broadcastHeadline(headline: NewsHeadline) {
         val now = System.currentTimeMillis()
         _uiState.update { state ->
             val awake = state.slots.filter { !state.isSlotSleeping(it.id) }
             if (awake.isEmpty()) return@update state
-            val announcer = awake[speakerCursor % awake.size]
-            val reactor = if (awake.size > 1) awake[(speakerCursor + 1) % awake.size] else null
-            speakerCursor += 2
             pendingChatTurns.clear()
 
-            val nameAnn = firstName(announcer)
+            val nearbyPairs = findNearbyConversationPairs(awake)
             val bubbles = mutableMapOf<Int, CharacterBubble>()
-            bubbles[announcer.id] = CharacterBubble(
-                slotId = announcer.id,
-                text = "Eh guys, baca nih dari ${headline.source}! ${headline.title}",
-                tag = headline.source,
-                kind = BubbleKind.GOSSIP,
-                shownAtMs = now,
-                durationMs = 8_200L,
-            )
-            if (reactor != null) {
-                val nameReact = firstName(reactor)
+            val announcer: AccountSlot
+            if (nearbyPairs.isNotEmpty()) {
+                val (pA, pB) = nearbyPairs[speakerCursor % nearbyPairs.size]
+                speakerCursor++
+                announcer = pA
+                val nameA = firstName(pA)
+                val nameB = firstName(pB)
+                val shortTitle = headline.title.take(78)
+                bubbles[pA.id] = CharacterBubble(
+                    slotId = pA.id,
+                    text = "Eh $nameB, liat berita ${headline.source} ini deh: $shortTitle",
+                    tag = headline.source,
+                    kind = BubbleKind.GOSSIP,
+                    shownAtMs = now,
+                    durationMs = 8_000L,
+                )
                 pendingChatTurns.addLast(
                     QueuedBubble(
-                        slotId = reactor.id,
-                        text = "Wah seriusan $nameAnn?! Rame banget tuh di ${headline.source}!",
+                        slotId = pB.id,
+                        partnerSlotId = pA.id,
+                        text = "Wah baru tau $nameA! Lumayan rame juga ya bahasan itu.",
                         tag = "BALAS",
                         kind = BubbleKind.REPLY,
-                        durationMs = 6_400L,
+                        durationMs = 6_000L,
                     ),
                 )
                 pendingChatTurns.addLast(
                     QueuedBubble(
-                        slotId = announcer.id,
-                        text = "Iya $nameReact, barusan aja naik top berita hari ini!",
+                        slotId = pA.id,
+                        partnerSlotId = pB.id,
+                        text = "Iya $nameB, barusan aja naik di papan berita atas.",
                         tag = "LANJUT",
                         kind = BubbleKind.REPLY,
-                        durationMs = 5_600L,
+                        durationMs = 5_200L,
                     ),
+                )
+            } else {
+                announcer = awake[speakerCursor % awake.size]
+                speakerCursor++
+                bubbles[announcer.id] = CharacterBubble(
+                    slotId = announcer.id,
+                    text = "Hmm menarik juga berita ${headline.source}: ${headline.title.take(72)}",
+                    tag = headline.source,
+                    kind = BubbleKind.GOSSIP,
+                    shownAtMs = now,
+                    durationMs = 7_600L,
                 )
             }
             val foundIdx = state.headlines.indexOfFirst { it.title == headline.title }.coerceAtLeast(0)
@@ -762,7 +650,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 activeBubbleSlotId = announcer.id,
                 activeHeadlineIndex = foundIdx,
                 newsPanelExpanded = false,
-                wakingToast = "${announcer.name} mulai ngomongin berita ${headline.source}!",
+                wakingToast = "${announcer.name} lagi baca berita ${headline.source}!",
             )
         }
         scheduleToastClear()
@@ -1745,7 +1633,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isLofiPlaying = false, isLofiBuffering = false) }
         } else {
             val track = state.activeLofiTrack
-            consecutiveYtErrors = 0
             lofiEngine.syncState(
                 playing = true,
                 volume = state.lofiVolume,
@@ -1755,22 +1642,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     isLofiPlaying = true,
-                    isLofiBuffering = true,
+                    isLofiBuffering = false,
                     lofiErrorMessage = null,
-                    lofiDurationSec = if (track.isLive) 0 else track.durationSec,
-                    wakingToast = "YouTube Lofi: ${track.title}",
+                    lofiDurationSec = track.durationSec,
+                    wakingToast = "Memutar Offline: ${track.title}",
                 )
             }
             scheduleToastClear()
         }
     }
 
-    fun selectLofiTrack(track: LofiTrack, autoPlay: Boolean = true, fromErrorSkip: Boolean = false) {
+    fun selectLofiTrack(track: LofiTrack, autoPlay: Boolean = true) {
         val state = _uiState.value
         val shouldPlay = autoPlay || state.isLofiPlaying
-        if (!fromErrorSkip) {
-            consecutiveYtErrors = 0
-        }
         lofiEngine.syncState(
             playing = shouldPlay,
             volume = state.lofiVolume,
@@ -1781,18 +1665,18 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 activeLofiTrackId = track.id,
                 isLofiPlaying = shouldPlay,
-                isLofiBuffering = shouldPlay,
-                lofiErrorMessage = if (fromErrorSkip) it.lofiErrorMessage else null,
+                isLofiBuffering = false,
+                lofiErrorMessage = null,
                 lofiPositionSec = 0,
-                lofiDurationSec = if (track.isLive) 0 else track.durationSec,
-                wakingToast = if (shouldPlay) "Memutar: ${track.artist} — ${track.title}" else null,
+                lofiDurationSec = track.durationSec,
+                wakingToast = if (shouldPlay) "Offline: ${track.artist} — ${track.title}" else null,
             )
         }
         persistLofiPrefs()
         if (shouldPlay) scheduleToastClear()
     }
 
-    fun nextLofiTrack(fromErrorSkip: Boolean = false) {
+    fun nextLofiTrack() {
         val state = _uiState.value
         val list = state.lofiTracks
         if (list.isEmpty()) return
@@ -1803,7 +1687,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             list[(curIdx + 1) % list.size]
         }
-        selectLofiTrack(nextTrack, autoPlay = true, fromErrorSkip = fromErrorSkip)
+        selectLofiTrack(nextTrack, autoPlay = true)
     }
 
     fun prevLofiTrack() {
@@ -1878,51 +1762,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         scheduleToastClear()
     }
 
-    fun onYouTubeStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
-        if (isPlaying && !isBuffering) {
-            consecutiveYtErrors = 0
-        }
+    fun onLocalLofiProgress(posSec: Int, durSec: Int) {
         _uiState.update { state ->
             state.copy(
-                isLofiBuffering = if (state.isLofiPlaying) isBuffering else false,
-                lofiErrorMessage = if (isPlaying && !isBuffering) null else state.lofiErrorMessage,
+                lofiPositionSec = posSec.coerceAtLeast(0),
+                lofiDurationSec = if (durSec > 0) durSec else state.activeLofiTrack.durationSec,
             )
-        }
-    }
-
-    fun onYouTubeProgress(posSec: Int, durSec: Int) {
-        _uiState.update { state ->
-            if (state.activeLofiTrack.isLive) {
-                state.copy(lofiPositionSec = posSec, lofiDurationSec = 0)
-            } else {
-                state.copy(
-                    lofiPositionSec = posSec,
-                    lofiDurationSec = if (durSec > 0) durSec else state.activeLofiTrack.durationSec,
-                )
-            }
-        }
-    }
-
-    fun onYouTubeError(code: Int, message: String) {
-        val state = _uiState.value
-        _uiState.update {
-            it.copy(
-                isLofiBuffering = false,
-                lofiErrorMessage = message,
-            )
-        }
-        // Auto-skip embed-restricted videos up to 3 times if playing
-        if (state.isLofiPlaying && (code == 101 || code == 150 || code == 153 || code == 100) && consecutiveYtErrors < 3) {
-            consecutiveYtErrors++
-            viewModelScope.launch {
-                delay(900L)
-                if (_uiState.value.isLofiPlaying) {
-                    nextLofiTrack(fromErrorSkip = true)
-                }
-            }
-        } else if (code == -1) {
-            lofiEngine.pause()
-            _uiState.update { it.copy(isLofiPlaying = false) }
         }
     }
 

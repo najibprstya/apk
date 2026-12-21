@@ -1,5 +1,9 @@
 package com.example.ui.office
 
+import android.graphics.Paint as NativePaint
+import android.graphics.LinearGradient as NativeLinearGradient
+import android.graphics.RadialGradient as NativeRadialGradient
+import android.graphics.Shader as NativeShader
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -8,7 +12,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import com.example.data.ResolvedPhase
 import com.example.data.WeatherMode
 import kotlin.math.PI
@@ -19,6 +26,78 @@ import kotlin.math.sin
 private fun skyHash(seed: Int): Float {
     val x = sin(seed * 12.9898 + 78.233) * 43758.5453
     return (x - kotlin.math.floor(x)).toFloat()
+}
+
+private fun DrawScope.drawDitheredLinearRect(
+    colors: List<Color>,
+    positions: FloatArray? = null,
+    startY: Float,
+    endY: Float,
+    top: Float = 0f,
+    bottom: Float = size.height,
+) {
+    val w = size.width
+    val safeEndY = if (abs(endY - startY) < 1f) startY + 1f else endY
+    val intColors = IntArray(colors.size) { colors[it].toArgb() }
+    val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG or NativePaint.DITHER_FLAG).apply {
+        isDither = true
+        shader = NativeLinearGradient(
+            0f, startY, 0f, safeEndY,
+            intColors, positions,
+            NativeShader.TileMode.CLAMP,
+        )
+    }
+    drawIntoCanvas { canvas ->
+        canvas.nativeCanvas.drawRect(0f, top, w, bottom, paint)
+    }
+}
+
+private fun DrawScope.drawDitheredRadialOval(
+    center: Offset,
+    rx: Float,
+    ry: Float,
+    colors: List<Color>,
+    positions: FloatArray? = null,
+) {
+    if (rx <= 1f || ry <= 1f) return
+    val intColors = IntArray(colors.size) { colors[it].toArgb() }
+    val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG or NativePaint.DITHER_FLAG).apply {
+        isDither = true
+        shader = NativeRadialGradient(
+            0f, 0f, 1f,
+            intColors, positions,
+            NativeShader.TileMode.CLAMP,
+        )
+    }
+    drawIntoCanvas { canvas ->
+        val nc = canvas.nativeCanvas
+        nc.save()
+        nc.translate(center.x, center.y)
+        nc.scale(rx, ry)
+        nc.drawCircle(0f, 0f, 1f, paint)
+        nc.restore()
+    }
+}
+
+private fun DrawScope.drawDitheredRadialRect(
+    center: Offset,
+    radius: Float,
+    colors: List<Color>,
+    positions: FloatArray? = null,
+) {
+    if (radius <= 1f) return
+    val intColors = IntArray(colors.size) { colors[it].toArgb() }
+    val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG or NativePaint.DITHER_FLAG).apply {
+        isDither = true
+        shader = NativeRadialGradient(
+            center.x, center.y, radius,
+            intColors, positions,
+            NativeShader.TileMode.CLAMP,
+        )
+    }
+    drawIntoCanvas { canvas ->
+        canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
+    }
 }
 
 private data class SkyKeyframe(
@@ -133,37 +212,37 @@ fun DrawScope.drawSkyBackdrop(
             else -> c
         }
     }
-    drawRect(brush = Brush.verticalGradient(colors = gradedStops, startY = 0f, endY = h))
+    drawDitheredLinearRect(colors = gradedStops, startY = 0f, endY = h)
 
     // Subtle Rayleigh horizon haze band positioned high enough so even zoomed-out views stay firmly grounded on earth
     val horizonY = h * 0.28f
     val horizonGlowCol = when {
-        isStorm -> Color(0xFF64748B).copy(alpha = 0.26f)
-        isDark -> Color(0xFF3B5A9A).copy(alpha = 0.24f)
-        isTwilight -> Color(0xFFFFB27A).copy(alpha = 0.44f)
-        else -> Color(0xFFFFFFFF).copy(alpha = 0.36f)
+        isStorm -> Color(0xFF64748B).copy(alpha = 0.22f)
+        isDark -> Color(0xFF3B5A9A).copy(alpha = 0.20f)
+        isTwilight -> Color(0xFFFFB27A).copy(alpha = 0.40f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.34f)
     }
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, horizonGlowCol, Color.Transparent),
-            startY = horizonY - h * 0.16f,
-            endY = horizonY + h * 0.12f,
-        ),
+    drawDitheredLinearRect(
+        colors = listOf(Color.Transparent, horizonGlowCol, Color.Transparent),
+        startY = horizonY - h * 0.16f,
+        endY = horizonY + h * 0.14f,
+        top = (horizonY - h * 0.16f).coerceAtLeast(0f),
+        bottom = horizonY + h * 0.14f,
     )
 
     // Dramatic cloud-scattered lightning sky flash during thunderstorms
     val flashStrength = stormFlash.coerceIn(0f, 1f)
     if (flashStrength > 0.02f) {
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFFE0F2FE).copy(alpha = flashStrength * 0.32f),
-                    Color(0xFFBAE6FD).copy(alpha = flashStrength * 0.20f),
-                    Color.Transparent,
-                ),
-                startY = 0f,
-                endY = h * 0.82f,
+        drawDitheredLinearRect(
+            colors = listOf(
+                Color(0xFFE0F2FE).copy(alpha = flashStrength * 0.32f),
+                Color(0xFFBAE6FD).copy(alpha = flashStrength * 0.20f),
+                Color.Transparent,
             ),
+            startY = 0f,
+            endY = h * 0.82f,
+            top = 0f,
+            bottom = h * 0.82f,
         )
     }
 
@@ -610,50 +689,51 @@ fun DrawScope.drawSkyBackdrop(
         isRain -> Color(0xFF2E4432)
         else -> Color(0xFF406939)
     }.mixWith(if (isFog) fogTint else Color.Transparent, if (isFog) 0.36f else 0f)
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(groundNearHorizon, groundMid, groundForeground),
-            startY = horizonY + h * 0.01f,
-            endY = h,
+    // Softly feathered grounded earth & lush park meadow (NO sharp horizontal line across the horizon!)
+    drawDitheredLinearRect(
+        colors = listOf(
+            groundNearHorizon.copy(alpha = 0f),
+            groundNearHorizon.copy(alpha = 0.72f),
+            groundNearHorizon,
+            groundMid,
+            groundForeground,
         ),
-        topLeft = Offset(0f, horizonY + h * 0.01f),
-        size = Size(w, h - (horizonY + h * 0.01f)),
+        positions = floatArrayOf(0f, 0.06f, 0.14f, 0.54f, 1f),
+        startY = horizonY - h * 0.03f,
+        endY = h,
+        top = (horizonY - h * 0.03f).coerceAtLeast(0f),
+        bottom = h,
     )
 
-    // Subtle rolling meadow contour swells for grounded aerial perspective (prevents flat green sheet feel!)
+    // Subtle rolling meadow contour swells with dithering (zero flat bands!)
     val contourTint = if (isDark) Color(0xFF1F3B2F) else if (isTwilight) Color(0xFF6C7D5A) else Color(0xFF7DB06A)
     for (ci in 0..2) {
         val cy = horizonY + h * (0.14f + ci * 0.22f)
         val cx = w * (0.20f + ci * 0.30f) + sin(yawNorm * 2 * PI + ci).toFloat() * w * 0.06f
         val rw = w * (0.62f - ci * 0.08f)
         val rh = h * (0.18f + ci * 0.04f)
-        drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(contourTint.copy(alpha = if (isDark) 0.14f else 0.16f), Color.Transparent),
-                center = Offset(cx, cy),
-                radius = rw * 0.72f,
-            ),
-            topLeft = Offset(cx - rw, cy - rh),
-            size = Size(rw * 2f, rh * 2f),
+        drawDitheredRadialOval(
+            center = Offset(cx, cy),
+            rx = rw,
+            ry = rh,
+            colors = listOf(contourTint.copy(alpha = if (isDark) 0.11f else 0.13f), Color.Transparent),
         )
     }
 
     // Multi-layered soft horizon mist & drifting thin fog ribbons
     val seamMistCol = when {
-        isStorm -> Color(0xFF94A3B8).copy(alpha = 0.26f + flashStrength * 0.18f)
-        isDark -> Color(0xFF334155).copy(alpha = 0.28f)
-        isTwilight -> Color(0xFFFDBA74).copy(alpha = 0.28f)
-        isFog -> Color(0xFFF1F5F9).copy(alpha = 0.50f)
-        else -> Color(0xFFE6F2EC).copy(alpha = 0.38f)
+        isStorm -> Color(0xFF94A3B8).copy(alpha = 0.24f + flashStrength * 0.16f)
+        isDark -> Color(0xFF334155).copy(alpha = 0.24f)
+        isTwilight -> Color(0xFFFDBA74).copy(alpha = 0.26f)
+        isFog -> Color(0xFFF1F5F9).copy(alpha = 0.46f)
+        else -> Color(0xFFE6F2EC).copy(alpha = 0.36f)
     }
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, seamMistCol, Color.Transparent),
-            startY = horizonY - h * 0.07f,
-            endY = horizonY + h * 0.14f,
-        ),
-        topLeft = Offset(0f, horizonY - h * 0.07f),
-        size = Size(w, h * 0.21f),
+    drawDitheredLinearRect(
+        colors = listOf(Color.Transparent, seamMistCol, Color.Transparent),
+        startY = horizonY - h * 0.09f,
+        endY = horizonY + h * 0.16f,
+        top = (horizonY - h * 0.09f).coerceAtLeast(0f),
+        bottom = horizonY + h * 0.16f,
     )
 
     // Drifting thin atmospheric fog bands tucked behind the office along the park horizon
@@ -668,16 +748,13 @@ fun DrawScope.drawSkyBackdrop(
         val fy = horizonY + h * (0.02f + fi * 0.045f)
         val fx = w * (0.22f + fi * 0.28f) + drift
         val fw = w * (0.48f + fi * 0.06f)
-        val fh = h * 0.08f
-        val fa = if (isFog) 0.26f else if (isRain) 0.16f else if (isDark) 0.11f else 0.13f
-        drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(horizonFogBase.copy(alpha = fa + flashStrength * 0.14f), Color.Transparent),
-                center = Offset(fx, fy),
-                radius = fw,
-            ),
-            topLeft = Offset(fx - fw, fy - fh),
-            size = Size(fw * 2f, fh * 2f),
+        val fh = h * 0.085f
+        val fa = if (isFog) 0.22f else if (isRain) 0.14f else if (isDark) 0.09f else 0.12f
+        drawDitheredRadialOval(
+            center = Offset(fx, fy),
+            rx = fw,
+            ry = fh,
+            colors = listOf(horizonFogBase.copy(alpha = fa + flashStrength * 0.12f), Color.Transparent),
         )
     }
 
@@ -777,17 +854,14 @@ fun DrawScope.drawWeatherForeground(
         val my = if (weather == WeatherMode.BERKABUT) h * (0.44f + mi * 0.14f) else h * (0.64f + mi * 0.13f)
         val rx = w * 0.48f
         val ry = h * (if (weather == WeatherMode.BERKABUT) 0.19f else 0.13f)
-        drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    ambientMistColor.copy(alpha = (baseFogAlpha + flashStrength * 0.10f).coerceAtMost(0.45f)),
-                    Color.Transparent,
-                ),
-                center = Offset(w * (0.20f + mi * 0.28f) + drift, my),
-                radius = rx,
+        drawDitheredRadialOval(
+            center = Offset(w * (0.20f + mi * 0.28f) + drift, my),
+            rx = rx,
+            ry = ry,
+            colors = listOf(
+                ambientMistColor.copy(alpha = (baseFogAlpha + flashStrength * 0.10f).coerceAtMost(0.42f)),
+                Color.Transparent,
             ),
-            topLeft = Offset(w * (0.20f + mi * 0.28f) + drift - rx, my - ry),
-            size = Size(rx * 2f, ry * 2f),
         )
     }
 
@@ -796,17 +870,13 @@ fun DrawScope.drawWeatherForeground(
         flashStrength > 0.04f -> Color(0xFFE0F2FE).copy(alpha = flashStrength * 0.26f)
         phase == ResolvedPhase.PAGI -> Color(0xFFFFFBEB).copy(alpha = 0.18f)
         phase == ResolvedPhase.SORE -> Color(0xFFFDBA74).copy(alpha = 0.22f)
-        isDark -> Color(0xFF60A5FA).copy(alpha = 0.10f)
-        else -> Color(0xFFFFFBEB).copy(alpha = 0.12f)
+        isDark -> Color(0xFF60A5FA).copy(alpha = 0.09f)
+        else -> Color(0xFFFFFBEB).copy(alpha = 0.11f)
     }
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(lightTint, Color.Transparent),
-            center = Offset(if (phase == ResolvedPhase.PAGI) w * 0.12f else w * 0.86f, h * 0.06f),
-            radius = size.maxDimension * 0.62f,
-        ),
-        radius = size.maxDimension * 0.62f,
+    drawDitheredRadialRect(
         center = Offset(if (phase == ResolvedPhase.PAGI) w * 0.12f else w * 0.86f, h * 0.06f),
+        radius = size.maxDimension * 0.62f,
+        colors = listOf(lightTint, Color.Transparent),
     )
 
     when (weather) {
@@ -831,12 +901,12 @@ fun DrawScope.drawWeatherForeground(
                 )
             }
 
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, (if (isDark) Color(0x280F172A) else Color(0x1E94A3B8))),
-                    startY = h * 0.55f,
-                    endY = h,
-                ),
+            drawDitheredLinearRect(
+                colors = listOf(Color.Transparent, if (isDark) Color(0x280F172A) else Color(0x1E94A3B8)),
+                startY = h * 0.55f,
+                endY = h,
+                top = h * 0.55f,
+                bottom = h,
             )
         }
         WeatherMode.CERAH -> {
@@ -856,13 +926,14 @@ fun DrawScope.drawWeatherForeground(
         WeatherMode.BERKABUT, WeatherMode.BERAWAN -> Unit
     }
 
-    // Ultra-subtle cinematic edge vignette focusing attention cleanly on the office campus
-    drawRect(
-        brush = Brush.radialGradient(
-            0.55f to Color.Transparent,
-            1.0f to (if (isDark) Color(0x3D020617) else Color(0x1A0F172A)),
-            center = Offset(w * 0.5f, h * 0.52f),
-            radius = size.maxDimension * 0.78f,
+    // Ultra-subtle dithered cinematic edge vignette focusing attention cleanly on the office campus
+    drawDitheredRadialRect(
+        center = Offset(w * 0.5f, h * 0.52f),
+        radius = size.maxDimension * 0.78f,
+        colors = listOf(
+            Color.Transparent,
+            if (isDark) Color(0x36020617) else Color(0x160F172A),
         ),
+        positions = floatArrayOf(0.56f, 1.0f),
     )
 }

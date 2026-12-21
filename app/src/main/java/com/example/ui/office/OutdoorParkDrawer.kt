@@ -53,9 +53,9 @@ fun DrawScope.drawParkBackgroundGrounds(
     val haloRadius = (cam.unit * 26.5f).coerceAtLeast(180f)
     drawCircle(
         brush = Brush.radialGradient(
-            0.0f to turfCore.copy(alpha = 0.96f * cam.alpha),
-            0.52f to turfMid.copy(alpha = 0.80f * cam.alpha),
-            0.80f to turfMid.copy(alpha = 0.34f * cam.alpha),
+            0.0f to turfCore.copy(alpha = 0.85f * cam.alpha),
+            0.55f to turfMid.copy(alpha = 0.50f * cam.alpha),
+            0.85f to turfMid.copy(alpha = 0.14f * cam.alpha),
             1.0f to Color.Transparent,
             center = centerScreen,
             radius = haloRadius,
@@ -66,11 +66,11 @@ fun DrawScope.drawParkBackgroundGrounds(
 
     // Soft sunlit / moonlit ground bounce behind building to anchor aerial depth
     val bounceCol = when {
-        cam.stormFlash > 0.04f -> Color(0xFFBAE6FD).copy(alpha = 0.22f * cam.stormFlash * cam.alpha)
-        cam.isNight -> Color(0xFF334155).copy(alpha = 0.14f * cam.alpha)
-        cam.warmTint > 0.2f -> Color(0xFFFFD8A8).copy(alpha = 0.16f * cam.warmTint * cam.alpha)
-        isFog -> Color(0xFFE2E8F0).copy(alpha = 0.20f * cam.alpha)
-        else -> Color(0xFFFEF9C3).copy(alpha = 0.10f * cam.alpha)
+        cam.stormFlash > 0.04f -> Color(0xFFBAE6FD).copy(alpha = 0.20f * cam.stormFlash * cam.alpha)
+        cam.isNight -> Color(0xFF334155).copy(alpha = 0.12f * cam.alpha)
+        cam.warmTint > 0.2f -> Color(0xFFFFD8A8).copy(alpha = 0.14f * cam.warmTint * cam.alpha)
+        isFog -> Color(0xFFE2E8F0).copy(alpha = 0.18f * cam.alpha)
+        else -> Color(0xFFFEF9C3).copy(alpha = 0.08f * cam.alpha)
     }
     drawCircle(
         brush = Brush.radialGradient(
@@ -82,109 +82,148 @@ fun DrawScope.drawParkBackgroundGrounds(
         center = centerScreen,
     )
 
-    // 2. Clean Asphalt Avenues extending softly past the campus and fading smoothly into the meadow
-    val roadSouthY0 = bd + 2.45f
-    val roadSouthY1 = bd + 5.55f
-    val roadEastX0 = bw + 2.45f
-    val roadEastX1 = bw + 5.45f
-    val asphaltBase = (if (cam.isNight) Color(0xFF1B2230) else if (isRain) Color(0xFF283240) else Color(0xFF384252)).applyMood(cam)
-    val asphaltFade = asphaltBase.copy(alpha = 0f)
-    val roadExt = 9.5f
-
-    // South Avenue with soft gradient fade-out on west & east ends
-    val sStart = cam.project(-roadExt, roadSouthY0, groundZ + 0.002f)
-    val sEnd = cam.project(roadEastX1 + roadExt, roadSouthY0, groundZ + 0.002f)
-    drawIsoQuad(
-        sStart,
-        sEnd,
-        cam.project(roadEastX1 + roadExt, roadSouthY1, groundZ + 0.002f),
-        cam.project(-roadExt, roadSouthY1, groundZ + 0.002f),
-        fill = asphaltBase,
-        brush = Brush.linearGradient(
-            0.0f to asphaltFade,
-            0.20f to asphaltBase,
-            0.80f to asphaltBase,
-            1.0f to asphaltFade,
-            start = sStart,
-            end = sEnd,
-        ),
-    )
-
-    // East Avenue with soft gradient fade-out on north & south ends
-    val eStart = cam.project(roadEastX0, -roadExt, groundZ + 0.002f)
-    val eEnd = cam.project(roadEastX0, roadSouthY1 + roadExt, groundZ + 0.002f)
-    drawIsoQuad(
-        eStart,
-        cam.project(roadEastX1, -roadExt, groundZ + 0.002f),
-        cam.project(roadEastX1, roadSouthY1 + roadExt, groundZ + 0.002f),
-        eEnd,
-        fill = asphaltBase,
-        brush = Brush.linearGradient(
-            0.0f to asphaltFade,
-            0.22f to asphaltBase,
-            0.82f to asphaltBase,
-            1.0f to asphaltFade,
-            start = eStart,
-            end = eEnd,
-        ),
-    )
-
-    // Crisp sidewalk apron tucked between the concrete courtyard & avenues
-    val walkCol = (if (cam.isNight) Color(0xFF283244) else Color(0xFFD7DCE3)).applyMood(cam)
-    val walkStroke = (if (cam.isNight) Color(0xFF3E4C63) else Color(0xFFB8C1CC)).copy(alpha = 0.65f * cam.alpha)
-    drawIsoQuad(
-        cam.project(wx0, bd + 1.35f, groundZ + 0.005f),
-        cam.project(roadEastX0, bd + 1.35f, groundZ + 0.005f),
-        cam.project(roadEastX0, roadSouthY0, groundZ + 0.005f),
-        cam.project(wx0, roadSouthY0, groundZ + 0.005f),
-        fill = walkCol,
-        stroke = walkStroke,
-        strokeWidth = 0.8f,
-    )
-    drawIsoQuad(
-        cam.project(bw + 1.35f, wy0, groundZ + 0.005f),
-        cam.project(roadEastX0, wy0, groundZ + 0.005f),
-        cam.project(roadEastX0, roadSouthY0, groundZ + 0.005f),
-        cam.project(bw + 1.35f, roadSouthY0, groundZ + 0.005f),
-        fill = walkCol,
-        stroke = walkStroke,
-        strokeWidth = 0.8f,
-    )
-
-    // Crisp white road shoulder lines along inner avenue curbs
-    val curbLineCol = (if (cam.isNight) Color(0xFF64748B) else Color(0xFFE9EEF4)).copy(alpha = 0.56f * cam.alpha)
-    drawLine(curbLineCol, cam.project(-4.5f, roadSouthY0 + 0.14f, groundZ + 0.007f), cam.project(roadEastX0 - 0.1f, roadSouthY0 + 0.14f, groundZ + 0.007f), strokeWidth = 1.1f)
-    drawLine(curbLineCol, cam.project(-4.5f, roadSouthY1 - 0.14f, groundZ + 0.007f), cam.project(roadEastX1 + 2.5f, roadSouthY1 - 0.14f, groundZ + 0.007f), strokeWidth = 1.1f)
-    drawLine(curbLineCol, cam.project(roadEastX0 + 0.14f, -3.5f, groundZ + 0.007f), cam.project(roadEastX0 + 0.14f, roadSouthY0 - 0.1f, groundZ + 0.007f), strokeWidth = 1.1f)
-    drawLine(curbLineCol, cam.project(roadEastX1 - 0.14f, -3.5f, groundZ + 0.007f), cam.project(roadEastX1 - 0.14f, roadSouthY1 + 2.5f, groundZ + 0.007f), strokeWidth = 1.1f)
-
-    // Roadway dashed centerlines
-    val dashCol = Color(0xFFF1F5F9).copy(alpha = (if (cam.isNight) 0.52f else 0.78f) * cam.alpha)
-    val southMidY = (roadSouthY0 + roadSouthY1) * 0.5f
-    var rx = -6.0f
-    while (rx < roadEastX0 - 1.2f) {
-        val segEnd = (rx + 1.35f).coerceAtMost(roadEastX0 - 1.0f)
-        drawLine(dashCol, cam.project(rx, southMidY, groundZ + 0.008f), cam.project(segEnd, southMidY, groundZ + 0.008f), strokeWidth = 1.55f)
-        rx += 2.65f
-    }
-    val eastMidX = (roadEastX0 + roadEastX1) * 0.5f
-    var ryRoad = -4.2f
-    while (ryRoad < roadSouthY0 - 1.2f) {
-        val segEnd = (ryRoad + 1.35f).coerceAtMost(roadSouthY0 - 1.0f)
-        drawLine(dashCol, cam.project(eastMidX, ryRoad, groundZ + 0.008f), cam.project(eastMidX, segEnd, groundZ + 0.008f), strokeWidth = 1.55f)
-        ryRoad += 2.65f
-    }
-
-    // Pedestrian Zebra Crosswalk aligned directly to the front Lobby glass entrance
-    for (ci in 0..4) {
-        val cx = 18.25f + ci * 0.68f
+    // 2. Crisp Flush Architectural L-Shaped Avenue framing the South & East campus terrace
+    // ALL markings use mathematically flat drawPaintedStrip quads under true orthographic isometric projection
+    // so every line stays 100% straight, parallel, evenly spaced, and flush inside the asphalt!
+    fun drawPaintedStrip(x0: Float, y0: Float, x1: Float, y1: Float, z: Float, color: Color) {
+        if (color.alpha < 0.01f) return
         drawIsoQuad(
-            cam.project(cx, roadSouthY0 + 0.30f, groundZ + 0.008f),
-            cam.project(cx + 0.36f, roadSouthY0 + 0.30f, groundZ + 0.008f),
-            cam.project(cx + 0.36f, roadSouthY1 - 0.30f, groundZ + 0.008f),
-            cam.project(cx, roadSouthY1 - 0.30f, groundZ + 0.008f),
-            fill = dashCol,
+            cam.project(x0, y0, z),
+            cam.project(x1, y0, z),
+            cam.project(x1, y1, z),
+            cam.project(x0, y1, z),
+            fill = color,
         )
+    }
+
+    val roadWidth = 3.20f
+    val roadSouthY0 = wy1                   // 21.80f
+    val roadSouthY1 = wy1 + roadWidth       // 25.00f
+    val roadEastX0 = wx1                    // 27.00f
+    val roadEastX1 = wx1 + roadWidth        // 30.20f
+    val curbLip = 0.20f
+
+    val asphaltBase = (if (cam.isNight) Color(0xFF1E2634) else if (isRain) Color(0xFF2B3544) else Color(0xFF3B4556)).applyMood(cam)
+    val asphaltEdge = (if (cam.isNight) Color(0xFF141A24) else Color(0xFF2C3442)).applyMood(cam)
+    val curbTop = (if (cam.isNight) Color(0xFF334155) else Color(0xFFD5DBE3)).applyMood(cam)
+    val curbSide = (if (cam.isNight) Color(0xFF1E293B) else Color(0xFFAAB3BF)).applyMood(cam)
+
+    // Continuous non-overlapping outer concrete curbs framing South & East avenues
+    drawIsoBox(
+        cam = cam,
+        x = wx0 - curbLip, y = roadSouthY1, z = groundZ,
+        dx = (roadEastX1 + curbLip) - (wx0 - curbLip), dy = curbLip, dz = 0.036f,
+        topColor = curbTop, leftColor = curbSide, rightColor = curbSide.shade(0.85f),
+        strokeColor = Color(0x1E0F172A), strokeWidth = 0.6f,
+    )
+    drawIsoBox(
+        cam = cam,
+        x = roadEastX1, y = wy0 - curbLip, z = groundZ,
+        dx = curbLip, dy = roadSouthY1 - (wy0 - curbLip), dz = 0.036f,
+        topColor = curbTop, leftColor = curbSide, rightColor = curbSide.shade(0.85f),
+        strokeColor = Color(0x1E0F172A), strokeWidth = 0.6f,
+    )
+    // Clean capped stone end-curbs (flush, zero overlap)
+    drawIsoBox(
+        cam = cam,
+        x = wx0 - curbLip, y = roadSouthY0, z = groundZ,
+        dx = curbLip, dy = roadWidth, dz = 0.036f,
+        topColor = curbTop, leftColor = curbSide, rightColor = curbSide.shade(0.85f),
+        strokeColor = Color(0x1E0F172A), strokeWidth = 0.6f,
+    )
+    drawIsoBox(
+        cam = cam,
+        x = roadEastX0, y = wy0 - curbLip, z = groundZ,
+        dx = roadWidth, dy = curbLip, dz = 0.036f,
+        topColor = curbTop, leftColor = curbSide, rightColor = curbSide.shade(0.85f),
+        strokeColor = Color(0x1E0F172A), strokeWidth = 0.6f,
+    )
+
+    // South Avenue asphalt (includes intersection square — drawn exactly once!)
+    drawIsoQuad(
+        cam.project(wx0, roadSouthY0, groundZ + 0.004f),
+        cam.project(roadEastX1, roadSouthY0, groundZ + 0.004f),
+        cam.project(roadEastX1, roadSouthY1, groundZ + 0.004f),
+        cam.project(wx0, roadSouthY1, groundZ + 0.004f),
+        fill = asphaltBase,
+        stroke = asphaltEdge.copy(alpha = 0.45f * cam.alpha),
+        strokeWidth = 0.7f,
+    )
+
+    // East Avenue asphalt (stops strictly at roadSouthY0 so corner asphalt NEVER double-draws!)
+    drawIsoQuad(
+        cam.project(roadEastX0, wy0, groundZ + 0.004f),
+        cam.project(roadEastX1, wy0, groundZ + 0.004f),
+        cam.project(roadEastX1, roadSouthY0, groundZ + 0.004f),
+        cam.project(roadEastX0, roadSouthY0, groundZ + 0.004f),
+        fill = asphaltBase,
+        stroke = asphaltEdge.copy(alpha = 0.45f * cam.alpha),
+        strokeWidth = 0.7f,
+    )
+
+    // Crisp shoulder edge lines as flat painted ribbons strictly inside asphalt with clean mitered L-corners
+    val edgeInset = 0.18f
+    val edgeW = 0.085f
+    val markZ = groundZ + 0.009f
+    val curbLineCol = (if (cam.isNight) Color(0xFF94A3B8) else Color(0xFFF1F5F9)).copy(alpha = (if (cam.isNight) 0.40f else 0.56f) * cam.alpha)
+    val dashCol = (if (cam.isNight) Color(0xFFE2E8F0) else Color(0xFFF8FAFC)).copy(alpha = (if (cam.isNight) 0.58f else 0.86f) * cam.alpha)
+
+    // Inner continuous L-corner edge line
+    drawPaintedStrip(wx0 + edgeInset, roadSouthY0 + edgeInset, roadEastX0 + edgeInset + edgeW, roadSouthY0 + edgeInset + edgeW, markZ, curbLineCol)
+    drawPaintedStrip(roadEastX0 + edgeInset, wy0 + edgeInset, roadEastX0 + edgeInset + edgeW, roadSouthY0 + edgeInset + edgeW, markZ, curbLineCol)
+    // Outer continuous L-corner edge line
+    drawPaintedStrip(wx0 + edgeInset, roadSouthY1 - edgeInset - edgeW, roadEastX1 - edgeInset, roadSouthY1 - edgeInset, markZ, curbLineCol)
+    drawPaintedStrip(roadEastX1 - edgeInset - edgeW, wy0 + edgeInset, roadEastX1 - edgeInset, roadSouthY1 - edgeInset, markZ, curbLineCol)
+
+    // Helper: mathematically symmetric dashed centerline along X or Y (every dash & gap identical!)
+    fun drawEvenDashedX(xStart: Float, xEnd: Float, yCenter: Float, thickness: Float, dashCount: Int) {
+        val total = xEnd - xStart
+        if (dashCount <= 0 || total <= 0.2f) return
+        val unitSpan = total / (dashCount + (dashCount - 1) * 0.85f)
+        val gap = unitSpan * 0.85f
+        for (i in 0 until dashCount) {
+            val sx = xStart + i * (unitSpan + gap)
+            drawPaintedStrip(sx, yCenter - thickness * 0.5f, sx + unitSpan, yCenter + thickness * 0.5f, markZ, dashCol)
+        }
+    }
+
+    fun drawEvenDashedY(yStart: Float, yEnd: Float, xCenter: Float, thickness: Float, dashCount: Int) {
+        val total = yEnd - yStart
+        if (dashCount <= 0 || total <= 0.2f) return
+        val unitSpan = total / (dashCount + (dashCount - 1) * 0.85f)
+        val gap = unitSpan * 0.85f
+        for (i in 0 until dashCount) {
+            val sy = yStart + i * (unitSpan + gap)
+            drawPaintedStrip(xCenter - thickness * 0.5f, sy, xCenter + thickness * 0.5f, sy + unitSpan, markZ, dashCol)
+        }
+    }
+
+    val southMidY = (roadSouthY0 + roadSouthY1) * 0.5f
+    val eastMidX = (roadEastX0 + roadEastX1) * 0.5f
+    val dashW = 0.11f
+
+    // Perfectly even dashed centerlines on both arms (intersection box stays completely clean!)
+    drawEvenDashedX(wx0 + 0.90f, 16.35f, southMidY, dashW, dashCount = 9)
+    drawEvenDashedX(22.45f, 25.85f, southMidY, dashW, dashCount = 2)
+    drawEvenDashedY(wy0 + 0.90f, 20.55f, eastMidX, dashW, dashCount = 9)
+
+    // Pedestrian Zebra Crosswalk centered cleanly in front of the Lobby entrance
+    val xwalkStart = 17.67f
+    val xwalkEnd = 21.13f
+    val stopBarW = 0.18f
+    // Flanking perpendicular stop bars strictly inside asphalt
+    drawPaintedStrip(xwalkStart - 0.62f, roadSouthY0 + 0.28f, xwalkStart - 0.62f + stopBarW, roadSouthY1 - 0.28f, markZ, dashCol)
+    drawPaintedStrip(xwalkEnd + 0.44f, roadSouthY0 + 0.28f, xwalkEnd + 0.44f + stopBarW, roadSouthY1 - 0.28f, markZ, dashCol)
+    // Corner intersection stop bars framing the East/South junction cleanly
+    drawPaintedStrip(roadEastX0 - 0.52f, roadSouthY0 + 0.28f, roadEastX0 - 0.52f + stopBarW, roadSouthY1 - 0.28f, markZ, dashCol)
+    drawPaintedStrip(roadEastX0 + 0.28f, roadSouthY0 - 0.52f, roadEastX1 - 0.28f, roadSouthY0 - 0.52f + stopBarW, markZ, dashCol)
+
+    // 5 exact symmetric zebra stripes strictly inside asphalt
+    val stripeW = 0.42f
+    val stripeStep = 0.76f
+    for (ci in 0..4) {
+        val sx = xwalkStart + ci * stripeStep
+        drawPaintedStrip(sx, roadSouthY0 + 0.36f, sx + stripeW, roadSouthY1 - 0.36f, groundZ + 0.010f, dashCol)
     }
 
     // 3. Flush Architectural Stone Courtyard Terrace seated directly on Earth
@@ -194,12 +233,12 @@ fun DrawScope.drawParkBackgroundGrounds(
     drawIsoBox(
         cam = cam,
         x = wx0, y = wy0, z = groundZ,
-        dx = wx1 - wx0, dy = wy1 - wy0, dz = 0.028f,
+        dx = wx1 - wx0, dy = wy1 - wy0, dz = 0.032f,
         topColor = plazaTop,
         leftColor = plazaLeft,
         rightColor = plazaRight,
         strokeColor = Color(0x220F172A),
-        strokeWidth = 0.65f,
+        strokeWidth = 0.7f,
     )
 
     // Subtle concrete paver grid across the courtyard terrace
@@ -210,22 +249,30 @@ fun DrawScope.drawParkBackgroundGrounds(
     }
     var gx = wx0 + 2f
     while (gx < wx1) {
-        drawLine(groutColor, cam.project(gx, wy0, groundZ + 0.031f), cam.project(gx, wy1, groundZ + 0.031f), strokeWidth = 0.7f)
+        drawLine(groutColor, cam.project(gx, wy0, groundZ + 0.034f), cam.project(gx, wy1, groundZ + 0.034f), strokeWidth = 0.7f)
         gx += 2.0f
     }
     var gy = wy0 + 2f
     while (gy < wy1) {
-        drawLine(groutColor, cam.project(wx0, gy, groundZ + 0.031f), cam.project(wx1, gy, groundZ + 0.031f), strokeWidth = 0.7f)
+        drawLine(groutColor, cam.project(wx0, gy, groundZ + 0.034f), cam.project(wx1, gy, groundZ + 0.034f), strokeWidth = 0.7f)
         gy += 2.0f
     }
 
-    // 4. Natural meadow tufts & surrounding park trees planted directly into the continuous lawn
+    // 4. Natural meadow tufts & surrounding park trees (strictly culled below horizon so zero trees float in sky!)
+    val minGroundTreeY = size.height * 0.31f
+    fun drawGroundedTree(tx: Float, ty: Float, tz: Float, scale: Float, variant: Int) {
+        val base = cam.project(tx, ty, tz)
+        if (base.y >= minGroundTreeY) {
+            drawRealisticTree(cam, tx, ty, tz, scale = scale, variant = variant, timeSec = timeSec)
+        }
+    }
+
     drawRealisticGrassPatch(
         cam = cam,
         xMin = -10.5f, xMax = roadEastX0 - 0.6f,
-        yMin = -7.5f, yMax = wy0 - 0.35f,
+        yMin = -5.5f, yMax = wy0 - 0.35f,
         z = groundZ + 0.004f,
-        tuftCount = 24,
+        tuftCount = 20,
         timeSec = timeSec,
         isRain = isRain,
         seedOffset = 101,
@@ -235,7 +282,7 @@ fun DrawScope.drawParkBackgroundGrounds(
         xMin = -10.5f, xMax = wx0 - 0.4f,
         yMin = wy0, yMax = roadSouthY0 - 0.45f,
         z = groundZ + 0.004f,
-        tuftCount = 18,
+        tuftCount = 16,
         timeSec = timeSec,
         isRain = isRain,
         seedOffset = 202,
@@ -243,19 +290,13 @@ fun DrawScope.drawParkBackgroundGrounds(
 
     val viewingFromBack = cos(cam.yawRad.toDouble()) < 0.0
     if (!viewingFromBack) {
-        // Distant outer campus grove anchors perspective when zoomed out
-        drawRealisticTree(cam, -9.8f, -4.6f, groundZ + 0.006f, scale = 1.06f, variant = 1, timeSec = timeSec)
-        drawRealisticTree(cam, -1.6f, -6.4f, groundZ + 0.006f, scale = 1.02f, variant = 3, timeSec = timeSec)
-        drawRealisticTree(cam, 9.2f, -6.2f, groundZ + 0.006f, scale = 1.08f, variant = 0, timeSec = timeSec)
-        drawRealisticTree(cam, 19.6f, -6.1f, groundZ + 0.006f, scale = 0.98f, variant = 2, timeSec = timeSec)
-        drawRealisticTree(cam, 29.8f, -2.5f, groundZ + 0.006f, scale = 1.00f, variant = 1, timeSec = timeSec)
-        // Inner manicured park backdrop trees
-        drawRealisticTree(cam, -5.2f, -2.2f, groundZ + 0.006f, scale = 0.95f, variant = 0, timeSec = timeSec)
-        drawRealisticTree(cam, 4.0f, -2.3f, groundZ + 0.006f, scale = 0.92f, variant = 2, timeSec = timeSec)
-        drawRealisticTree(cam, 14.5f, -2.2f, groundZ + 0.006f, scale = 0.96f, variant = 3, timeSec = timeSec)
-        drawRealisticTree(cam, 23.2f, -2.1f, groundZ + 0.006f, scale = 0.90f, variant = 1, timeSec = timeSec)
-        drawRealisticTree(cam, -6.0f, 4.2f, groundZ + 0.006f, scale = 0.88f, variant = 3, timeSec = timeSec)
-        drawRealisticTree(cam, -9.2f, 12.6f, groundZ + 0.006f, scale = 0.96f, variant = 0, timeSec = timeSec)
+        // Inner manicured park backdrop trees anchored firmly inside the meadow
+        drawGroundedTree(-5.2f, -2.2f, groundZ + 0.006f, scale = 0.95f, variant = 0)
+        drawGroundedTree(4.0f, -2.3f, groundZ + 0.006f, scale = 0.92f, variant = 2)
+        drawGroundedTree(14.5f, -2.2f, groundZ + 0.006f, scale = 0.96f, variant = 3)
+        drawGroundedTree(23.2f, -2.1f, groundZ + 0.006f, scale = 0.90f, variant = 1)
+        drawGroundedTree(-7.6f, 4.2f, groundZ + 0.006f, scale = 0.88f, variant = 3)
+        drawGroundedTree(-8.6f, 12.6f, groundZ + 0.006f, scale = 0.94f, variant = 0)
     }
 
     // Back architectural hedges lining the north campus courtyard
@@ -303,7 +344,7 @@ fun DrawScope.drawParkBackgroundGrounds(
             Offset(4.5f, bd + 2.0f),
             Offset(14.0f, bd + 1.85f),
             Offset(bw + 1.85f, 10.5f),
-            Offset(8.0f, roadSouthY0 + 1.5f),
+            Offset(8.0f, roadSouthY0 + 1.55f),
         ).forEach { pt ->
             drawIsoShadowOval(cam, pt.x, pt.y, groundZ + 0.032f, 1.25f, 0.68f, 0.16f)
             val p = cam.project(pt.x, pt.y, groundZ + 0.036f)
@@ -328,6 +369,7 @@ fun DrawScope.drawParkForeground(
     val bd = OfficeFloorPlan.BASE_D
     val groundZ = -0.02f
     val isRain = weather == WeatherMode.HUJAN || weather == WeatherMode.BADAI
+    val minGroundTreeY = size.height * 0.31f
 
     if (cos(cam.yawRad.toDouble()) >= 0.0) {
         // Signature dark-slate outer planter trough along the front-left sidewalk
@@ -339,17 +381,30 @@ fun DrawScope.drawParkForeground(
         drawCeramicPlanter(cam, bw + 0.82f, 11.6f, 0.0f, 0.38f, 0.88f)
         drawCeramicPlanter(cam, bw + 0.82f, 17.0f, 0.0f, 0.38f, 0.85f)
 
-        // Boulevard cobra-head streetlamps & LED monument anchored cleanly on sidewalk
-        drawRealisticStreetLamp(cam, 1.5f, bd + 2.20f, groundZ + 0.008f, armDirX = 0.25f, poleHeight = 2.95f, timeSec = timeSec, isRain = isRain)
-        drawRealisticStreetLamp(cam, 14.2f, bd + 2.20f, groundZ + 0.008f, armDirX = 0.25f, poleHeight = 2.95f, timeSec = timeSec, isRain = isRain)
-        drawRealisticStreetLamp(cam, bw + 2.20f, 12.2f, groundZ + 0.008f, armDirX = 1f, poleHeight = 2.95f, timeSec = timeSec, isRain = isRain)
-        drawAnimatedRoadBillboard(cam, bw + 1.95f, 4.6f, groundZ + 0.008f, timeSec = timeSec, isRain = isRain)
-        drawRealisticTree(cam, -5.8f, bd + 6.5f, groundZ + 0.006f, scale = 0.86f, variant = 2, timeSec = timeSec)
-        drawRealisticTree(cam, 11.2f, bd + 6.9f, groundZ + 0.006f, scale = 0.90f, variant = 0, timeSec = timeSec)
+        // Boulevard cobra-head streetlamps & LED monument anchored cleanly on terrace sidewalk
+        drawRealisticStreetLamp(cam, 1.5f, bd + 2.55f, groundZ + 0.010f, armDirX = 0.25f, poleHeight = 2.95f, timeSec = timeSec, isRain = isRain)
+        drawRealisticStreetLamp(cam, 14.2f, bd + 2.55f, groundZ + 0.010f, armDirX = 0.25f, poleHeight = 2.95f, timeSec = timeSec, isRain = isRain)
+        drawRealisticStreetLamp(cam, bw + 2.35f, 12.2f, groundZ + 0.010f, armDirX = 1f, poleHeight = 2.95f, timeSec = timeSec, isRain = isRain)
+        drawAnimatedRoadBillboard(cam, bw + 1.85f, 4.4f, groundZ + 0.010f, timeSec = timeSec, isRain = isRain)
+        // Outer lawn trees seated outside the outer road curb (never inside asphalt!)
+        listOf(
+            Triple(-5.8f, OfficeFloorPlan.WORLD_Y_MAX + 4.5f, 2),
+            Triple(10.8f, OfficeFloorPlan.WORLD_Y_MAX + 4.8f, 0),
+        ).forEach { (tx, ty, variant) ->
+            if (cam.project(tx, ty, groundZ + 0.006f).y >= minGroundTreeY) {
+                drawRealisticTree(cam, tx, ty, groundZ + 0.006f, scale = 0.88f, variant = variant, timeSec = timeSec)
+            }
+        }
     } else {
-        drawRealisticTree(cam, -5.2f, -2.2f, groundZ + 0.006f, scale = 0.95f, variant = 0, timeSec = timeSec)
-        drawRealisticTree(cam, 4.0f, -2.3f, groundZ + 0.006f, scale = 0.92f, variant = 2, timeSec = timeSec)
-        drawRealisticTree(cam, 14.5f, -2.2f, groundZ + 0.006f, scale = 0.96f, variant = 3, timeSec = timeSec)
+        listOf(
+            Triple(-5.2f, -2.2f, 0),
+            Triple(4.0f, -2.3f, 2),
+            Triple(14.5f, -2.2f, 3),
+        ).forEach { (tx, ty, variant) ->
+            if (cam.project(tx, ty, groundZ + 0.006f).y >= minGroundTreeY) {
+                drawRealisticTree(cam, tx, ty, groundZ + 0.006f, scale = 0.94f, variant = variant, timeSec = timeSec)
+            }
+        }
     }
 }
 

@@ -34,6 +34,8 @@ import com.example.data.CharacterActivity
 import com.example.data.OfficeZone
 import com.example.data.ResolvedPhase
 import com.example.data.WeatherMode
+import com.example.ui.CharacterPresence
+import com.example.ui.OfficeDialogueBank
 import com.example.ui.OfficeUiState
 import com.example.ui.theme.StudioBgAfternoon
 import com.example.ui.theme.StudioBgDay
@@ -76,6 +78,7 @@ fun Office3DCanvas(
     state: OfficeUiState,
     onTapSlot: (AccountSlot) -> Unit,
     onLongPressSlot: (AccountSlot) -> Unit,
+    onPresenceUpdate: (Map<Int, CharacterPresence>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
@@ -219,6 +222,7 @@ fun Office3DCanvas(
     }
 
     val latestState by rememberUpdatedState(state)
+    val latestOnPresenceUpdate by rememberUpdatedState(onPresenceUpdate)
 
     fun chatSpotForSlot(slot: AccountSlot): OfficeFloorPlan.ChatSpot {
         val chatters = latestState.slots.filter {
@@ -255,6 +259,7 @@ fun Office3DCanvas(
         val targetFps = if (state.targetFps >= 60) 60 else 30
         val minFrameIntervalNs = if (targetFps <= 30) 32_500_000L else 15_500_000L
         var lastNs = 0L
+        var lastPresenceReportNs = 0L
         while (isLifecycleActive) {
             withFrameNanos { ns ->
                 if (lastNs != 0L && (ns - lastNs) < minFrameIntervalNs) {
@@ -609,6 +614,35 @@ fun Office3DCanvas(
                             w.waitSec = 1.6f + ((slot.id * 7 + w.waypointIdx * 3) % 5) * 0.45f
                         }
                     }
+                    // If actively chatting with another nearby speaking coworker, gently turn to face them!
+                    if (hasActiveBubble && !w.isWalking && !w.isToiletPose) {
+                        val otherSpeaker = latestState.activeBubbles.keys
+                            .filter { it != slot.id }
+                            .mapNotNull { walkers[it] }
+                            .minByOrNull { hypot(it.x - w.x, it.y - w.y) }
+                        if (otherSpeaker != null && hypot(otherSpeaker.x - w.x, otherSpeaker.y - w.y) <= 5.2f) {
+                            turnToward(w, otherSpeaker.x - w.x, otherSpeaker.y - w.y, dt, rate = 6.5f)
+                        }
+                    }
+                }
+
+                // Report live positions every ~550ms for strict proximity-based conversations
+                if (ns - lastPresenceReportNs >= 550_000_000L || lastPresenceReportNs == 0L) {
+                    lastPresenceReportNs = ns
+                    val snapshot = mutableMapOf<Int, CharacterPresence>()
+                    latestState.slots.forEach { slot ->
+                        val w = walkers[slot.id] ?: return@forEach
+                        val act = latestState.characterActivities[slot.id] ?: CharacterActivity.WALKING
+                        snapshot[slot.id] = CharacterPresence(
+                            slotId = slot.id,
+                            x = w.x,
+                            y = w.y,
+                            zone = OfficeDialogueBank.inferZoneFromPosition(w.x, w.y),
+                            activity = act,
+                            isToiletPose = w.isToiletPose,
+                        )
+                    }
+                    latestOnPresenceUpdate(snapshot)
                 }
             }
         }

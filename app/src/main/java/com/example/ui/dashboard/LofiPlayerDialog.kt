@@ -36,7 +36,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -98,19 +98,17 @@ fun LofiPlayerDialog(
     durationSec: Int,
     sleepMinutes: Int,
     isNight: Boolean,
-    isBuffering: Boolean = false,
-    errorMessage: String? = null,
     onTogglePlayPause: () -> Unit,
     onSelectTrack: (LofiTrack) -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
+    onSeekTo: (Int) -> Unit = {},
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleRain: () -> Unit,
     onToggleVinyl: () -> Unit,
     onCycleSleepTimer: () -> Unit,
-    onOpenYouTube: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var selectedMood by remember { mutableStateOf(LofiMood.SEMUA) }
@@ -167,7 +165,7 @@ fun LofiPlayerDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Radio Lofi Museng",
+                            text = "Musik Lofi Offline",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -176,23 +174,20 @@ fun LofiPlayerDialog(
                             maxLines = 1,
                         )
                         Text(
-                            text = "${tracks.size} radio & lagu lofi viral YouTube • putar latar belakang",
+                            text = "${tracks.size} lagu lofi tersimpan di aplikasi • tanpa internet",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = textMuted,
                             maxLines = 1,
                         )
                     }
-                    IconButton(
-                        onClick = onOpenYouTube,
-                        modifier = Modifier.testTag("lofi_open_youtube_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Buka di YouTube",
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.OfflinePin,
+                        contentDescription = "Tersimpan offline",
+                        tint = EmeraldOnline,
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .size(19.dp),
+                    )
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("lofi_close_button"),
@@ -259,9 +254,7 @@ fun LofiPlayerDialog(
                                                 color = Color.White,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(
-                                                        if (activeTrack.isLive) Color(0xFFDC2626) else Color.Black.copy(alpha = 0.30f),
-                                                    )
+                                                    .background(Color.Black.copy(alpha = 0.28f))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                             )
                                             Text(
@@ -297,52 +290,44 @@ fun LofiPlayerDialog(
                                 }
                             }
 
-                            // Progress bar
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                val progress = when {
-                                    activeTrack.isLive && isPlaying -> 1f
-                                    durationSec > 0 -> (positionSec.toFloat() / durationSec.toFloat()).coerceIn(0f, 1f)
-                                    else -> 0f
-                                }
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    color = if (activeTrack.isLive) Color(0xFFEF4444) else accent,
-                                    trackColor = borderColor,
+                            // Seekable progress slider
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val safeDur = durationSec.coerceAtLeast(1)
+                                val sliderVal = (positionSec.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+                                Slider(
+                                    value = sliderVal,
+                                    onValueChange = { frac ->
+                                        onSeekTo((frac * safeDur).toInt())
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = accent,
+                                        activeTrackColor = accent,
+                                        inactiveTrackColor = borderColor,
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
+                                        .height(22.dp)
+                                        .testTag("lofi_seek_slider"),
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = if (activeTrack.isLive) "LIVE" else formatSec(positionSec),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.5.sp,
-                                            fontWeight = if (activeTrack.isLive) FontWeight.Bold else FontWeight.Normal,
-                                        ),
-                                        color = if (activeTrack.isLive) Color(0xFFEF4444) else textMuted,
+                                        text = formatSec(positionSec),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        color = textMuted,
                                     )
                                     Text(
-                                        text = when {
-                                            isPlaying && isBuffering -> "Menghubungkan..."
-                                            isPlaying -> "YouTube Diputar"
-                                            else -> "Dijeda"
-                                        },
+                                        text = if (isPlaying) "Offline Diputar" else "Siap Diputar Offline",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontSize = 9.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         ),
-                                        color = when {
-                                            isPlaying && isBuffering -> Color(0xFFF59E0B)
-                                            isPlaying -> EmeraldOnline
-                                            else -> textMuted
-                                        },
+                                        color = if (isPlaying) EmeraldOnline else textMuted,
                                     )
                                     Text(
-                                        text = if (activeTrack.isLive) "24/7" else formatSec(durationSec),
+                                        text = formatSec(durationSec),
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                         color = textMuted,
                                     )
@@ -542,23 +527,7 @@ fun LofiPlayerDialog(
                             }
                         }
 
-                        if (!errorMessage.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFEF4444).copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = errorMessage,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                    color = if (isNight) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
+                        // Clean playlist spacing (offline audio needs no error banner)
 
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -636,22 +605,10 @@ fun LofiPlayerDialog(
                                         Text(
                                             text = track.formattedDuration,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = if (track.isLive) 9.sp else 10.sp,
-                                                fontWeight = if (track.isLive) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
                                             ),
-                                            color = when {
-                                                track.isLive -> Color(0xFFEF4444)
-                                                isCurrent -> tAccent
-                                                else -> textMuted
-                                            },
-                                            modifier = if (track.isLive) {
-                                                Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(Color(0xFFEF4444).copy(alpha = 0.14f))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            } else {
-                                                Modifier
-                                            },
+                                            color = if (isCurrent) tAccent else textMuted,
                                         )
                                     }
                                 }

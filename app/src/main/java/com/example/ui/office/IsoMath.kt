@@ -43,18 +43,17 @@ data class IsoCamera(
         return (dx * c - dy * s + pivotX) to (dx * s + dy * c + pivotY)
     }
 
-    // True 3D architectural 55mm telephoto perspective projection with full 360° yaw orbit
+    // True orthographic isometric projection with full 360° yaw orbit:
+    // Guarantees straight edges, parallel road lines, and exact coplanar alignment everywhere!
     fun project(x: Float, y: Float, z: Float): Offset {
         val (rx, ry) = rotated(x, y)
         val dx = rx - pivotX
         val dy = ry - pivotY
         val camDepth = dx + dy
-        // Gentle architectural perspective foreshortening so back recedes and front steps forward
-        val persp = (1f / (1f - camDepth * 0.0115f)).coerceIn(0.78f, 1.30f)
         val pivotScreenX = originX + (pivotX - pivotY) * 0.866f * unit
         val pivotScreenY = originY + (pivotX + pivotY) * 0.46f * unit
-        val sx = pivotScreenX + (dx - dy) * 0.866f * unit * persp
-        val sy = pivotScreenY + camDepth * 0.46f * unit * persp - z * 0.98f * unit * persp
+        val sx = pivotScreenX + (dx - dy) * 0.866f * unit
+        val sy = pivotScreenY + camDepth * 0.46f * unit - z * 0.98f * unit
         return Offset(sx, sy)
     }
 

@@ -89,6 +89,7 @@ import com.example.data.AccountSlot
 import com.example.data.CharacterActivity
 import com.example.data.NewsHeadline
 import com.example.data.OfficeZone
+import com.example.ui.CharacterPresence
 import com.example.ui.OfficeUiState
 import com.example.ui.office.Office3DCanvas
 import com.example.ui.theme.AmberBadge
@@ -140,6 +141,7 @@ fun OfficeHudScreen(
     onOpenNetwork: () -> Unit,
     onWakeAll: () -> Unit,
     onSleepAll: () -> Unit,
+    onPresenceUpdate: (Map<Int, CharacterPresence>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isNight = state.isNight
@@ -180,6 +182,7 @@ fun OfficeHudScreen(
                 }
             },
             onLongPressSlot = onEditSlot,
+            onPresenceUpdate = onPresenceUpdate,
             modifier = Modifier.fillMaxSize(),
         )
 
