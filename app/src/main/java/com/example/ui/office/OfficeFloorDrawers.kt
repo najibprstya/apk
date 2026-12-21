@@ -126,6 +126,151 @@ object OfficeFloorPlan {
         }
     }
 
+    private data class NavNode(val id: Int, val x: Float, val y: Float)
+
+    // Connected doorway & corridor waypoint graph (no straight edge crosses an interior ivory wall!)
+    private val navNodes = listOf(
+        NavNode(0, 1.85f, 4.65f),   // Rest nook center
+        NavNode(1, 2.55f, 5.80f),   // Rest south doorway (Y=5.72)
+        NavNode(2, 4.85f, 4.65f),   // Server room center
+        NavNode(3, 5.05f, 5.80f),   // Server south doorway (Y=5.72)
+        NavNode(4, 7.85f, 4.70f),   // Toilet sink zone
+        NavNode(5, 7.85f, 5.82f),   // Toilet south doorway (Y=5.72)
+        NavNode(6, 5.55f, 6.20f),   // West-north corridor corner
+        NavNode(7, 5.80f, 10.65f),  // West mid hall (south of focus desk)
+        NavNode(8, 2.50f, 10.65f),  // West quiet chill hall
+        NavNode(9, 7.10f, 10.65f),  // Main mid hub west (below walnut planter)
+        NavNode(10, 12.60f, 10.65f),// Central library corridor
+        NavNode(11, 14.90f, 10.65f),// East hall junction (open between X=14.32..15.8)
+        NavNode(12, 14.95f, 5.80f), // Workspace <-> East hall doorway (Y=5.72)
+        NavNode(13, 15.20f, 4.65f), // Workspace south hall
+        NavNode(14, 15.20f, 2.25f), // Workspace upper aisle
+        NavNode(15, 19.80f, 4.65f), // Workspace east bench
+        NavNode(16, 17.60f, 10.65f),// Command & meeting room aisle
+        NavNode(17, 12.60f, 6.25f), // North planter bypass hall (east of walnut planter)
+        NavNode(18, 7.05f, 11.80f), // Chill-Kafe doorway (Y=11.72, X=5.8..8.4)
+        NavNode(19, 6.80f, 14.80f), // Chill room open east floor
+        NavNode(20, 4.20f, 15.85f), // Chill front-south sofa walk
+        NavNode(21, 14.90f, 11.80f),// Kafe-Lobby doorway (Y=11.72, X=14.0..15.8)
+        NavNode(22, 14.90f, 14.90f),// Kafe east walk / Lobby archway
+        NavNode(23, 11.65f, 15.10f),// Kafe barista front floor
+        NavNode(24, 17.60f, 14.95f),// Lobby lounge center
+        NavNode(25, 21.10f, 15.20f),// Lobby east lounge
+    )
+
+    private val navEdges: Map<Int, List<Int>> = mapOf(
+        0 to listOf(1),
+        1 to listOf(0, 6),
+        2 to listOf(3),
+        3 to listOf(2, 6),
+        4 to listOf(5),
+        5 to listOf(4, 6, 17),
+        6 to listOf(1, 3, 5, 7),
+        7 to listOf(6, 8, 9, 18),
+        8 to listOf(7),
+        9 to listOf(7, 10, 18),
+        10 to listOf(9, 11, 17),
+        11 to listOf(10, 12, 16, 17, 21),
+        12 to listOf(11, 13, 17),
+        13 to listOf(12, 14, 15),
+        14 to listOf(13, 15),
+        15 to listOf(13, 14),
+        16 to listOf(11),
+        17 to listOf(5, 10, 11, 12),
+        18 to listOf(7, 9, 19, 23),
+        19 to listOf(18, 20),
+        20 to listOf(19),
+        21 to listOf(11, 22),
+        22 to listOf(21, 23, 24),
+        23 to listOf(18, 22),
+        24 to listOf(22, 25),
+        25 to listOf(24),
+    )
+
+    private fun roomRegion(x: Float, y: Float): Int = when {
+        x < 0f -> -1 // West pool terrace outside
+        y < 5.72f -> when {
+            x < 3.32f -> 0
+            x < 6.32f -> 1
+            x < 9.36f -> 2
+            else -> 3
+        }
+        y < 11.72f -> when {
+            x > 14.32f && y < 10.0f -> 5
+            else -> 4
+        }
+        else -> when {
+            x < 8.32f && y < 14.6f -> 6
+            x > 15.72f && y < 14.4f -> 8
+            x < 8.4f -> 6
+            x > 15.75f -> 8
+            else -> 7
+        }
+    }
+
+    /**
+     * Computes a corridor & doorway waypoint sequence from (fromX, fromY) to (toX, toY)
+     * so characters walk naturally along hallways and doorways rather than cutting diagonally through walls.
+     */
+    fun findPath(fromX: Float, fromY: Float, toX: Float, toY: Float): List<Pair<Float, Float>> {
+        if (fromX < 0f || toX < 0f) return listOf(toX to toY)
+        val dx = toX - fromX
+        val dy = toY - fromY
+        if (dx * dx + dy * dy < 1.35f && roomRegion(fromX, fromY) == roomRegion(toX, toY)) {
+            return listOf(toX to toY)
+        }
+        val startNode = navNodes.minByOrNull { (it.x - fromX) * (it.x - fromX) + (it.y - fromY) * (it.y - fromY) }
+            ?: return listOf(toX to toY)
+        val endNode = navNodes.minByOrNull { (it.x - toX) * (it.x - toX) + (it.y - toY) * (it.y - toY) }
+            ?: return listOf(toX to toY)
+
+        if (startNode.id == endNode.id) return listOf(toX to toY)
+
+        // Shortest unweighted BFS path on doorway graph
+        val visited = BooleanArray(navNodes.size)
+        val parent = IntArray(navNodes.size) { -1 }
+        val queue = ArrayDeque<Int>()
+        visited[startNode.id] = true
+        queue.addLast(startNode.id)
+        var found = false
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (cur == endNode.id) {
+                found = true
+                break
+            }
+            for (nxt in navEdges[cur].orEmpty()) {
+                if (!visited[nxt]) {
+                    visited[nxt] = true
+                    parent[nxt] = cur
+                    queue.addLast(nxt)
+                }
+            }
+        }
+        if (!found) return listOf(toX to toY)
+
+        val chain = mutableListOf<NavNode>()
+        var c = endNode.id
+        while (c != -1) {
+            chain.add(navNodes[c])
+            c = parent[c]
+        }
+        chain.reverse()
+
+        val result = mutableListOf<Pair<Float, Float>>()
+        for (i in chain.indices) {
+            val node = chain[i]
+            // Skip first node if character is already very close or already past it toward next node
+            if (i == 0) {
+                val distSq = (node.x - fromX) * (node.x - fromX) + (node.y - fromY) * (node.y - fromY)
+                if (distSq < 0.35f) continue
+            }
+            result.add(node.x to node.y)
+        }
+        result.add(toX to toY)
+        return result
+    }
+
     fun pushOutsideBilliardTable(x: Float, y: Float): Pair<Float, Float> {
         if (x in BILLIARD_EXCL_X_MIN..BILLIARD_EXCL_X_MAX && y in BILLIARD_EXCL_Y_MIN..BILLIARD_EXCL_Y_MAX) {
             val dLeft = x - BILLIARD_EXCL_X_MIN
@@ -142,24 +287,70 @@ object OfficeFloorPlan {
         return x to y
     }
 
-    private fun pushOutsideCoffeeBar(x: Float, y: Float): Pair<Float, Float> {
-        // Keep characters out of the solid espresso bar counter (X=9.4..14.0, Y=12.9..14.05)
-        if (x in 9.25f..14.25f && y in 12.1f..14.15f) {
-            return x to 14.32f
+    private fun pushOutsideObstacles(x: Float, y: Float): Pair<Float, Float> {
+        var cx = x
+        var cy = y
+
+        // Coffee counter solid block (X=9.25..14.25, Y=12.1..14.15)
+        if (cx in 9.25f..14.25f && cy in 12.1f..14.15f) {
+            cy = 14.32f
         }
-        // Keep characters out of the central walnut planter box (X=6.2..11.2, Y=6.0..9.2)
-        if (x in 6.0f..11.35f && y in 5.85f..9.35f) {
-            val dBot = 9.35f - y
-            val dRight = 11.35f - x
-            return if (dBot < dRight) x to 9.52f else 11.55f to y
+        // Central walnut planter box (X=6.1..11.3, Y=6.2..9.45)
+        if (cx in 6.0f..11.35f && cy in 6.15f..9.48f) {
+            val dTop = cy - 6.15f
+            val dBot = 9.48f - cy
+            val dLeft = cx - 6.0f
+            val dRight = 11.35f - cx
+            when (minOf(dTop, dBot, dLeft, dRight)) {
+                dTop -> cy = 6.02f
+                dBot -> cy = 9.62f
+                dLeft -> cx = 5.86f
+                else -> cx = 11.50f
+            }
         }
-        return x to y
+        // Command big conference table (X=16.5..21.5, Y=7.85..9.75)
+        if (cx in 16.5f..21.5f && cy in 7.85f..9.75f) {
+            val dTop = cy - 7.85f
+            val dBot = 9.75f - cy
+            if (dTop < dBot) cy = 7.72f else cy = 9.88f
+        }
+        // Horizontal wall segments at Y=5.72..5.90 (open doorways: 2.0..3.1, 4.6..5.6, 6.2..9.6, 14.4..16.2)
+        if (cy in 5.54f..6.06f) {
+            val inDoor = (cx in 2.05f..3.05f) || (cx in 4.55f..5.55f) || (cx in 6.35f..9.45f) || (cx in 14.45f..16.15f)
+            if (!inDoor) {
+                cy = if (cy < 5.80f) 5.50f else 6.10f
+            }
+        }
+        // Horizontal wall segments at Y=11.72..11.90 (open doorways: 5.85..8.35, 14.05..15.75)
+        if (cy in 11.54f..12.06f) {
+            val inDoor = (cx in 5.90f..8.30f) || (cx in 14.10f..15.70f)
+            if (!inDoor) {
+                cy = if (cy < 11.80f) 11.50f else 12.10f
+            }
+        }
+        // Vertical partition X=14.32 (Y=5.8..10.0)
+        if (cx in 14.10f..14.62f && cy in 5.75f..10.05f) {
+            cx = if (cx < 14.36f) 14.06f else 14.66f
+        }
+        // Vertical partition X=8.32 (Y=11.72..14.6)
+        if (cx in 8.10f..8.62f && cy in 11.72f..14.62f) {
+            cx = if (cx < 8.36f) 8.06f else 8.66f
+        }
+        // Vertical partition X=15.72 (Y=11.72..14.4)
+        if (cx in 15.50f..16.02f && cy in 11.72f..14.42f) {
+            cx = if (cx < 15.76f) 15.46f else 16.06f
+        }
+        // Keep safely inside glass building walls when indoors
+        if (cx >= 0f) {
+            cx = cx.coerceIn(0.45f, BASE_W - 0.55f)
+            cy = cy.coerceIn(0.55f, BASE_D - 0.55f)
+        }
+        return cx to cy
     }
 
     fun keepInSafeWalkSpace(floor: Int, x: Float, y: Float): Pair<Float, Float> {
         val p1 = pushOutsideBilliardTable(x, y)
-        val p2 = pushOutsideCoffeeBar(p1.first, p1.second)
-        return p2
+        return pushOutsideObstacles(p1.first, p1.second)
     }
 
     fun billiardSpotFor(slotIndex: Int): Pair<Float, Float> = when (slotIndex % 2) {
@@ -407,13 +598,17 @@ fun DrawScope.drawFloor1(
         drawCurtainGlassWallY(cam, 0f, bd, 0f, top, h)
     }
 
-    // 4. Crisp Warm-Ivory Plaster Interior Partition Walls + Bold Accent Doors
+    // 4. Crisp Warm-Ivory Plaster Interior Partition Walls + Bold Accent Doors (with clear doorway openings!)
     val wallT = 0.18f
-    // Divider line along Y = 5.8 separating back rooms from mid zone (with doorways!)
-    drawIvoryWallX(cam, 0.2f, 6.2f, 5.72f, top, h, wallT) // behind rest/server
-    drawAccentDoorX(cam, 2.2f, 5.72f, top, 0.90f, h * 0.85f, Color(0xFF2563EB)) // Cobalt blue door (reference!)
-    drawAccentDoorX(cam, 4.6f, 5.72f, top, 0.90f, h * 0.85f, Color(0xFFDC2626)) // Crimson red door (reference!)
-    drawIvoryWallX(cam, 9.6f, 23.6f, 5.72f, top, h, wallT, hasGlassStrip = true)
+    // Divider line along Y = 5.72 separating back rooms from mid zone (doorway gaps: 2.05..3.05, 4.55..5.55, 6.2..9.6, 14.4..16.2)
+    drawIvoryWallX(cam, 0.2f, 2.0f, 5.72f, top, h, wallT)
+    drawAccentDoorX(cam, 2.05f, 5.72f, top, 0.90f, h * 0.85f, Color(0xFF2563EB)) // Cobalt blue doorframe accent
+    drawIvoryWallX(cam, 3.1f, 4.5f, 5.72f, top, h, wallT)
+    drawAccentDoorX(cam, 4.55f, 5.72f, top, 0.90f, h * 0.85f, Color(0xFFDC2626)) // Crimson red doorframe accent
+    drawIvoryWallX(cam, 5.6f, 6.2f, 5.72f, top, h, wallT)
+    drawIvoryWallX(cam, 9.6f, 14.35f, 5.72f, top, h, wallT, hasGlassStrip = true)
+    // Open doorway at X=14.35..16.25 between Workspace and Command/Library corridor!
+    drawIvoryWallX(cam, 16.25f, 23.6f, 5.72f, top, h, wallT, hasGlassStrip = true)
 
     // Back-wing vertical room dividers (Rest | Server | Toilet | Workspace)
     drawIvoryWallY(cam, 0.2f, 5.72f, 3.32f, top, h, wallT)
@@ -471,8 +666,8 @@ fun DrawScope.drawFloor1(
     }
     drawCeramicPlanter(cam, 22.85f, 1.2f, top + 0.01f, 0.46f, 1.12f)
 
-    // --- E. Signature Central Vertical-Slat Walnut Planter Box (HERO REFERENCE DETAIL!) ---
-    drawCentralWalnutPlanterHub(cam, 6.2f, 6.0f, top + 0.01f, 5.0f, 3.2f, timeSec)
+    // --- E. Signature Central Vertical-Slat Walnut Planter Box (leaves clean walkway north/south!) ---
+    drawCentralWalnutPlanterHub(cam, 6.2f, 6.30f, top + 0.01f, 5.0f, 3.05f, timeSec)
 
     // --- F. Central Library Wall Shelves & Collaborative Table ---
     drawIsoBookshelf(cam, 11.45f, 6.1f, top + 0.01f, 2.55f, height = 1.22f, isAlongX = true)

@@ -130,7 +130,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
     private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingPermRequest: PermissionRequest? = null
     private var loadProgress by mutableIntStateOf(0)
-    private var currentTitle by mutableStateOf("Akun $slot")
+    private var currentTitle by mutableStateOf(SlotPrefsRepository.defaultNameFor(slot))
     private var currentUrl by mutableStateOf("")
     private var isPageLoading by mutableStateOf(true)
     private var loadErrorMsg by mutableStateOf<String?>(null)
@@ -433,8 +433,10 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                                                 tint = IndigoPrimary,
                                                 modifier = Modifier.size(13.dp),
                                             )
+                                            val slotLabel = allSlots.firstOrNull { it.id == slot }?.name
+                                                ?: SlotPrefsRepository.defaultNameFor(slot)
                                             Text(
-                                                text = "Akun $slot",
+                                                text = slotLabel,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = IndigoPrimary,
@@ -1374,7 +1376,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
         if (cur.isValid) {
             triedNodeKeys.add("${cur.cleanHost}:${cur.port}")
         }
-        val cc = if (networkConfig.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US"
+        val cc = if (networkConfig.selectedRegion == RegionProfile.SINGAPORE) "SG" else "JP"
         Toast.makeText(
             this,
             "Koneksi proxy gagal ke Muse, mencari server $cc baru...",
@@ -1542,12 +1544,20 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                     }
                 }
             } else {
-                val cfCookieNames = setOf("cf_clearance", "__cf_bm", "_cfuvid", "cf_chl_rc_m", "__cflb")
-                listOf("https://muse.ai", "https://www.muse.ai").forEach { origin ->
+                val cfCookieNames = setOf(
+                    "cf_clearance",
+                    "__cf_bm",
+                    "_cfuvid",
+                    "cf_chl_rc_m",
+                    "__cflb",
+                    "cf_ob_info",
+                    "cf_use_ob",
+                )
+                listOf("https://muse.ai", "https://www.muse.ai", "https://cloudflare.com").forEach { origin ->
                     val raw = cm.getCookie(origin).orEmpty()
                     raw.split(';').forEach { kv ->
                         val name = kv.substringBefore('=').trim()
-                        if (name in cfCookieNames) {
+                        if (name in cfCookieNames || name.startsWith("__cf", ignoreCase = true)) {
                             cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
                         }
                     }
@@ -1614,10 +1624,10 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                 buildList {
                     if (profile.isValid) add(profile)
                     if (config.isAutoProxyActive && config.autoFailoverEnabled) {
-                        val cc = if (config.selectedRegion == RegionProfile.SINGAPORE) "SG" else "US"
+                        val cc = if (config.selectedRegion == RegionProfile.SINGAPORE) "SG" else "JP"
                         NetworkProxyRepository.loadVerifiedNodes(this@BaseSlotActivity)
                             .filter { it.countryCode.equals(cc, ignoreCase = true) }
-                            .take(8)
+                            .take(15)
                             .forEach { node -> add(node.toServerProfile(config.selectedRegion.key)) }
                     }
                 }

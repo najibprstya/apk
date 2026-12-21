@@ -112,11 +112,14 @@ data class OfficeUiState(
     val lofiShuffle: Boolean = false,
     val lofiRepeatOne: Boolean = false,
     val lofiRainEnabled: Boolean = true,
-    val lofiVinylEnabled: Boolean = true,
+    val lofiVinylEnabled: Boolean = false,
     val lofiPositionSec: Int = 0,
     val lofiDurationSec: Int = LofiCatalog.tracks.first().durationSec,
     val lofiSleepMinutes: Int = 0,
     val showLofiDialog: Boolean = false,
+    val isLofiBuffering: Boolean = false,
+    val lofiErrorMessage: String? = null,
+    val lofiReplayToken: Long = 0L,
 ) {
     val activeLofiTrack: LofiTrack
         get() = lofiTracks.firstOrNull { it.id == activeLofiTrackId } ?: LofiCatalog.tracks.first()
@@ -153,13 +156,13 @@ data class OfficeUiState(
 
     val newsUpdatedLabel: String
         get() {
-            if (lastNewsUpdatedAtMs <= 0L) return "Update 24 jam"
+            if (lastNewsUpdatedAtMs <= 0L) return "Memuat berita..."
             val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Jakarta")).apply {
                 timeInMillis = lastNewsUpdatedAtMs
             }
             return String.format(
                 Locale.US,
-                "Update 24 jam • %02d.%02d WIB",
+                "Live • %02d.%02d WIB",
                 cal.get(Calendar.HOUR_OF_DAY),
                 cal.get(Calendar.MINUTE),
             )
@@ -190,20 +193,22 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(OfficeUiState())
     val uiState: StateFlow<OfficeUiState> = _uiState.asStateFlow()
 
+    private data class QueuedBubble(
+        val slotId: Int,
+        val text: String,
+        val tag: String,
+        val kind: BubbleKind,
+        val durationMs: Long = 5_800L,
+    )
+
     private var commandSeq = 1L
     private var speakerCursor = 0
     private var chatterTick = 0
+    private val pendingChatTurns = ArrayDeque<QueuedBubble>()
     private var lofiSleepJob: kotlinx.coroutines.Job? = null
+    private var consecutiveYtErrors = 0
     private val lofiEngine: LofiAudioEngine by lazy {
-        LofiAudioEngine(
-            scope = viewModelScope,
-            onProgressSec = { pos, dur ->
-                _uiState.update { it.copy(lofiPositionSec = pos, lofiDurationSec = dur) }
-            },
-            onTrackCompleted = {
-                viewModelScope.launch { handleLofiTrackCompleted() }
-            },
-        )
+        LofiAudioEngine(scope = viewModelScope)
     }
 
     private val gossipLeadIns = listOf(
@@ -297,7 +302,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         startClockTicker()
-        if (cachedNews.isEmpty() || NewsRepository.isCacheStale24h(application)) {
+        if (cachedNews.isEmpty() || NewsRepository.isCacheStale(application)) {
             refreshNews()
         }
         startBubbleCycle()
@@ -330,8 +335,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private fun startPeriodicNewsRefresh() {
         viewModelScope.launch {
             while (true) {
-                delay(30 * 60_000L)
-                refreshNewsIfStale24h()
+                delay(10 * 60_000L)
+                refreshNewsIfStale()
             }
         }
     }
@@ -353,11 +358,29 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun firstName(slot: AccountSlot): String {
+        val clean = slot.name.trim()
+        if (clean.isBlank()) return SlotPrefsRepository.defaultNameFor(slot.id)
+        val parts = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (parts.isEmpty()) return SlotPrefsRepository.defaultNameFor(slot.id)
+        val first = parts.first()
+        // Never chop "Akun 1" or "Akun Budi" down to literally "Akun"
+        return when {
+            first.equals("akun", ignoreCase = true) && parts.size >= 2 -> {
+                val second = parts[1]
+                if (second.all { it.isDigit() }) SlotPrefsRepository.defaultNameFor(slot.id) else second
+            }
+            first.equals("akun", ignoreCase = true) -> SlotPrefsRepository.defaultNameFor(slot.id)
+            else -> first.take(14)
+        }
+    }
+
     private fun emitNextBubbleBatch(initialSeed: Boolean) {
         val now = System.currentTimeMillis()
         _uiState.update { state ->
             val awake = state.slots.filter { state.matchesFilter(it) && !state.isSlotSleeping(it.id) }
             if (awake.isEmpty()) {
+                pendingChatTurns.clear()
                 return@update state.copy(activeBubbles = emptyMap(), activeBubbleSlotId = null)
             }
 
@@ -367,83 +390,241 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     awake.any { it.id == bubble.slotId }
             }.toMutableMap()
 
-            val toAddCount = if (initialSeed) awake.size.coerceAtMost(2) else 1
-            var headlineIdx = state.activeHeadlineIndex
-            var latestSlotId = state.activeBubbleSlotId
-
-            // Pair up any actively CHATTING characters for realistic 2-way face-to-face gossip!
-            val chatPartners = awake.filter { state.characterActivities[it.id] == CharacterActivity.CHATTING }
-            if (!initialSeed && chatPartners.size >= 2 && chatterTick % 3 == 0) {
-                val pA = chatPartners[(chatterTick / 3 * 2) % chatPartners.size]
-                val pB = chatPartners[((chatterTick / 3 * 2) + 1) % chatPartners.size]
-                if (pA.id != pB.id) {
-                    val bubbleA = buildBubbleFor(pA, state, headlineIdx, now)
-                    val replyLine = if (bubbleA.kind == BubbleKind.GOSSIP) {
-                        replyLines[(chatterTick + pB.id) % replyLines.size]
-                    } else {
-                        listOf(
-                            "Iya nih setuju banget sama kamu!",
-                            "Seriusan? Baru denger aku!",
-                            "Haha iya bener, lanjut cerita!",
-                            "Waduh rame dong kalau gitu!",
-                        )[(chatterTick + pB.id) % 4]
+            // Continue active multi-turn dialogue thread first so coworkers genuinely reply to each other!
+            if (!initialSeed) {
+                while (pendingChatTurns.isNotEmpty()) {
+                    val nextTurn = pendingChatTurns.removeFirst()
+                    if (awake.none { it.id == nextTurn.slotId }) continue
+                    while (kept.size >= 3) {
+                        val oldestKey = kept.filterKeys { it != nextTurn.slotId }.minByOrNull { it.value.shownAtMs }?.key
+                            ?: break
+                        kept.remove(oldestKey)
                     }
-                    kept.clear()
-                    kept[pA.id] = bubbleA
-                    kept[pB.id] = CharacterBubble(
-                        slotId = pB.id,
-                        text = replyLine,
-                        tag = "SAHUT",
-                        kind = BubbleKind.REPLY,
-                        shownAtMs = now + 380L,
-                        durationMs = 5_800L,
+                    kept[nextTurn.slotId] = CharacterBubble(
+                        slotId = nextTurn.slotId,
+                        text = nextTurn.text,
+                        tag = nextTurn.tag,
+                        kind = nextTurn.kind,
+                        shownAtMs = now,
+                        durationMs = nextTurn.durationMs,
                     )
-                    if (bubbleA.kind == BubbleKind.GOSSIP && state.headlines.isNotEmpty()) {
-                        headlineIdx = (headlineIdx + 1) % state.headlines.size
-                    }
                     chatterTick++
                     return@update state.copy(
                         activeBubbles = kept,
-                        activeBubbleSlotId = pB.id,
-                        activeHeadlineIndex = headlineIdx,
+                        activeBubbleSlotId = nextTurn.slotId,
                     )
                 }
+            } else {
+                pendingChatTurns.clear()
             }
 
-            repeat(toAddCount) {
-                val maxActive = if (awake.size >= 2) 2 else awake.size
-                while (kept.size >= maxActive) {
-                    val oldestKey = kept.minByOrNull { it.value.shownAtMs }?.key
-                    if (oldestKey != null) kept.remove(oldestKey) else break
-                }
-
-                // Prefer characters who aren't currently speaking so EVERY character gets a turn!
-                val available = awake.filter { it.id !in kept.keys }
-                val speaker = if (available.isNotEmpty()) {
-                    available[speakerCursor % available.size]
+            // Start a fresh 2-or-3 turn interactive conversation between two awake coworkers!
+            if (awake.size >= 2) {
+                val chatPartners = awake.filter { state.characterActivities[it.id] == CharacterActivity.CHATTING }
+                val pA: AccountSlot
+                val pB: AccountSlot
+                if (chatPartners.size >= 2 && chatterTick % 2 == 0) {
+                    pA = chatPartners[speakerCursor % chatPartners.size]
+                    pB = chatPartners[(speakerCursor + 1) % chatPartners.size]
                 } else {
-                    awake[speakerCursor % awake.size]
+                    pA = awake[speakerCursor % awake.size]
+                    pB = awake[(speakerCursor + 1) % awake.size]
                 }
-                speakerCursor++
+                speakerCursor += 2
                 chatterTick++
 
-                val bubble = buildBubbleFor(
-                    slot = speaker,
-                    state = state,
-                    headlineIdx = headlineIdx,
-                    now = now,
-                )
-                if (bubble.kind == BubbleKind.GOSSIP && state.headlines.isNotEmpty()) {
+                val nameA = firstName(pA)
+                val nameB = firstName(pB)
+                var headlineIdx = state.activeHeadlineIndex
+                val actA = state.characterActivities[pA.id]
+                val hasNews = state.headlines.isNotEmpty()
+
+                val turn1: CharacterBubble
+                if (actA == CharacterActivity.TOILET) {
+                    turn1 = CharacterBubble(
+                        slotId = pA.id,
+                        text = "$nameB, aku ke kamar mandi sebentar ya!",
+                        tag = "TOILET",
+                        kind = BubbleKind.OFFICE,
+                        shownAtMs = now,
+                        durationMs = 5_000L,
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pB.id,
+                            text = "Siap $nameA, jangan lupa cuci tangan ya!",
+                            tag = "BALAS",
+                            kind = BubbleKind.REPLY,
+                        ),
+                    )
+                } else if (hasNews && chatterTick % 2 == 0) {
+                    val item = state.headlines[headlineIdx % state.headlines.size]
                     headlineIdx = (headlineIdx + 1) % state.headlines.size
+                    turn1 = CharacterBubble(
+                        slotId = pA.id,
+                        text = "$nameB, udah baca berita ${item.source}? ${item.title}",
+                        tag = item.source,
+                        kind = BubbleKind.GOSSIP,
+                        shownAtMs = now,
+                        durationMs = 7_600L,
+                    )
+                    val reactions = listOf(
+                        "Seriusan $nameA?! Baru rame banget tuh, gimana kelanjutannya?",
+                        "Iya nih $nameA, aku juga liat tadi! Rame banget pembahasannya.",
+                        "Waduh $nameA, pantesan dari tadi viral terus di timeline!",
+                        "Wah wajib pantau tuh $nameA! Makasih infonya ya.",
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pB.id,
+                            text = reactions[(chatterTick + pB.id) % reactions.size],
+                            tag = "BALAS",
+                            kind = BubbleKind.REPLY,
+                            durationMs = 6_000L,
+                        ),
+                    )
+                    val followUps = listOf(
+                        "Buka aja papan berita di atas $nameB, masih hangat!",
+                        "Iya $nameB, tiap beberapa menit ada update baru terus.",
+                        "Setuju $nameB, yuk ngobrol sambil cek update berikutnya!",
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pA.id,
+                            text = followUps[(chatterTick + pA.id) % followUps.size],
+                            tag = "LANJUT",
+                            kind = BubbleKind.REPLY,
+                            durationMs = 5_400L,
+                        ),
+                    )
+                } else if (actA == CharacterActivity.BILLIARD || state.characterActivities[pB.id] == CharacterActivity.BILLIARD) {
+                    turn1 = CharacterBubble(
+                        slotId = pA.id,
+                        text = "$nameB, ayo tanding billiard! Siap kena break?",
+                        tag = "BILLIARD",
+                        kind = BubbleKind.OFFICE,
+                        shownAtMs = now,
+                        durationMs = 6_200L,
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pB.id,
+                            text = "Gas $nameA! Lihat nih bola 8 masuk duluan!",
+                            tag = "SAHUT",
+                            kind = BubbleKind.REPLY,
+                        ),
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pA.id,
+                            text = "Wkwk mantap juga aim kamu $nameB!",
+                            tag = "LANJUT",
+                            kind = BubbleKind.REPLY,
+                        ),
+                    )
+                } else if (actA == CharacterActivity.COFFEE || state.characterActivities[pB.id] == CharacterActivity.COFFEE) {
+                    turn1 = CharacterBubble(
+                        slotId = pA.id,
+                        text = "$nameB, mau sekalian dibikinin es kopi susu?",
+                        tag = "KAFE",
+                        kind = BubbleKind.OFFICE,
+                        shownAtMs = now,
+                        durationMs = 6_200L,
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pB.id,
+                            text = "Mau banget $nameA, less sugar ya biar fokus!",
+                            tag = "BALAS",
+                            kind = BubbleKind.REPLY,
+                        ),
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pA.id,
+                            text = "Siap $nameB, langsung aku antar ke meja kamu!",
+                            tag = "LANJUT",
+                            kind = BubbleKind.REPLY,
+                        ),
+                    )
+                } else if (actA == CharacterActivity.SWIMMING || state.characterActivities[pB.id] == CharacterActivity.SWIMMING) {
+                    turn1 = CharacterBubble(
+                        slotId = pA.id,
+                        text = "$nameB, air kolamnya seger banget lho!",
+                        tag = "KOLAM",
+                        kind = BubbleKind.OFFICE,
+                        shownAtMs = now,
+                        durationMs = 6_000L,
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pB.id,
+                            text = "Tungguin $nameA, aku nyusul nyebur habis beresin kerjaan!",
+                            tag = "SAHUT",
+                            kind = BubbleKind.REPLY,
+                        ),
+                    )
+                } else {
+                    val (t1, t2) = when {
+                        state.weatherMode == WeatherMode.HUJAN ->
+                            "$nameB, di luar hujan deras banget, enaknya ngopi ya!" to
+                                "Bener banget $nameA, suara hujannya bikin betah di kantor!"
+                        state.weatherMode == WeatherMode.BADAI ->
+                            "$nameB, petirnya gede banget di luar, aman kan?" to
+                                "Aman $nameA, untung atap kantor kita nyaman banget!"
+                        state.effectivePhase == ResolvedPhase.PAGI ->
+                            "Pagi $nameB! Udah siap ngegas prompt Muse AI hari ini?" to
+                                "Pagi $nameA! Udah siap dong, abis ngopi langsung fokus!"
+                        state.effectivePhase == ResolvedPhase.SORE ->
+                            "Sore $nameB, langitnya cakep ya dari jendela lobi!" to
+                                "Iya $nameA, abis ini istirahat di Chill Room yuk!"
+                        state.effectivePhase == ResolvedPhase.MALAM ->
+                            "$nameB, masih semangat lembur malam nih?" to
+                                "Masih dong $nameA, ditemenin lofi biar gak ngantuk!"
+                        else ->
+                            "$nameB, kerjaan Muse AI kamu aman?" to
+                                "Aman lancar $nameA! Kalau ada ide seru kasih tau ya."
+                    }
+                    turn1 = CharacterBubble(
+                        slotId = pA.id,
+                        text = t1,
+                        tag = "OBROLAN",
+                        kind = BubbleKind.OFFICE,
+                        shownAtMs = now,
+                        durationMs = 6_200L,
+                    )
+                    pendingChatTurns.addLast(
+                        QueuedBubble(
+                            slotId = pB.id,
+                            text = t2,
+                            tag = "BALAS",
+                            kind = BubbleKind.REPLY,
+                        ),
+                    )
                 }
-                kept[speaker.id] = bubble
-                latestSlotId = speaker.id
+
+                kept.clear()
+                kept[pA.id] = turn1
+                return@update state.copy(
+                    activeBubbles = kept,
+                    activeBubbleSlotId = pA.id,
+                    activeHeadlineIndex = headlineIdx,
+                )
             }
 
+            // Fallback when only 1 awake character
+            val solo = awake.first()
+            chatterTick++
+            val soloBubble = buildBubbleFor(solo, state, state.activeHeadlineIndex, now)
+            kept[solo.id] = soloBubble
             state.copy(
                 activeBubbles = kept,
-                activeBubbleSlotId = latestSlotId,
-                activeHeadlineIndex = headlineIdx,
+                activeBubbleSlotId = solo.id,
+                activeHeadlineIndex = if (soloBubble.kind == BubbleKind.GOSSIP && state.headlines.isNotEmpty()) {
+                    (state.activeHeadlineIndex + 1) % state.headlines.size
+                } else {
+                    state.activeHeadlineIndex
+                },
             )
         }
     }
@@ -472,7 +653,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val hasNews = state.headlines.isNotEmpty()
         val roll = chatterTick % 5
 
-        // ~60% viral news gossip, ~20% playful coworker reply, ~20% live weather/time/office banter
         return when {
             hasNews && roll in listOf(0, 1, 3) -> {
                 val item = state.headlines[headlineIdx % state.headlines.size]
@@ -543,24 +723,37 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             val announcer = awake[speakerCursor % awake.size]
             val reactor = if (awake.size > 1) awake[(speakerCursor + 1) % awake.size] else null
             speakerCursor += 2
+            pendingChatTurns.clear()
 
+            val nameAnn = firstName(announcer)
             val bubbles = mutableMapOf<Int, CharacterBubble>()
             bubbles[announcer.id] = CharacterBubble(
                 slotId = announcer.id,
-                text = "Eh guys, baca nih! ${headline.title}",
+                text = "Eh guys, baca nih dari ${headline.source}! ${headline.title}",
                 tag = headline.source,
                 kind = BubbleKind.GOSSIP,
                 shownAtMs = now,
                 durationMs = 8_200L,
             )
             if (reactor != null) {
-                bubbles[reactor.id] = CharacterBubble(
-                    slotId = reactor.id,
-                    text = "Wah seriusan tuh?! Rame banget!",
-                    tag = "BALAS",
-                    kind = BubbleKind.REPLY,
-                    shownAtMs = now + 220L,
-                    durationMs = 7_200L,
+                val nameReact = firstName(reactor)
+                pendingChatTurns.addLast(
+                    QueuedBubble(
+                        slotId = reactor.id,
+                        text = "Wah seriusan $nameAnn?! Rame banget tuh di ${headline.source}!",
+                        tag = "BALAS",
+                        kind = BubbleKind.REPLY,
+                        durationMs = 6_400L,
+                    ),
+                )
+                pendingChatTurns.addLast(
+                    QueuedBubble(
+                        slotId = announcer.id,
+                        text = "Iya $nameReact, barusan aja naik top berita hari ini!",
+                        tag = "LANJUT",
+                        kind = BubbleKind.REPLY,
+                        durationMs = 5_600L,
+                    ),
                 )
             }
             val foundIdx = state.headlines.indexOfFirst { it.title == headline.title }.coerceAtLeast(0)
@@ -889,6 +1082,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 // Rotate lively realistic activities (social chatting pair, bathroom trip, billiard, coffee, swimming, work)
                 val pick1 = awake[speakerCursor % awake.size]
                 val pick2 = awake[(speakerCursor + 1) % awake.size]
+                speakerCursor += 2
                 when (chatterTick % 5) {
                     0 -> {
                         // Bathroom urge!
@@ -1088,7 +1282,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         var shouldRefresh = false
         _uiState.update { state ->
             val next = expanded ?: !state.newsPanelExpanded
-            if (next && (state.headlines.isEmpty() || NewsRepository.isCacheStale24h(getApplication()))) {
+            if (next && (state.headlines.isEmpty() || NewsRepository.isCacheStale(getApplication()))) {
                 shouldRefresh = true
             }
             state.copy(
@@ -1101,12 +1295,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun refreshNewsIfStale24h() {
+    fun refreshNewsIfStale() {
         val state = _uiState.value
-        if (state.headlines.isEmpty() || NewsRepository.isCacheStale24h(getApplication())) {
+        if (state.headlines.isEmpty() || NewsRepository.isCacheStale(getApplication())) {
             refreshNews()
         }
     }
+
+    fun refreshNewsIfStale24h() = refreshNewsIfStale()
 
     fun showSlotNewsBubble(slotId: Int) {
         val now = System.currentTimeMillis()
@@ -1121,21 +1317,31 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun refreshNews() {
+    fun refreshNews(manual: Boolean = true) {
         if (_uiState.value.isRefreshingNews) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingNews = true) }
-            val fresh = NewsRepository.refreshFromRss(getApplication())
+            val res = NewsRepository.refreshWithStatus(getApplication())
             val updatedAt = NewsRepository.lastUpdatedAtMs(getApplication())
             _uiState.update {
                 it.copy(
-                    headlines = fresh,
+                    headlines = res.headlines,
                     isRefreshingNews = false,
                     lastNewsUpdatedAtMs = updatedAt,
                     activeHeadlineIndex = 0,
+                    wakingToast = if (manual) {
+                        if (res.updatedFromNetwork) {
+                            "Berita diperbarui (${res.headlines.size} tajuk terbaru)"
+                        } else {
+                            "Gagal mengambil berita baru, cek internet."
+                        }
+                    } else {
+                        it.wakingToast
+                    },
                 )
             }
-            if (fresh.isNotEmpty()) {
+            if (manual) scheduleToastClear()
+            if (res.headlines.isNotEmpty()) {
                 emitNextBubbleBatch(initialSeed = true)
             }
         }
@@ -1212,7 +1418,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val app = getApplication<Application>()
         SlotPrefsRepository.setMuseAiLink(app, slotId, linked = true, handle = cleanHandle, optionalUrl = optionalUrl)
         val refreshed = SlotPrefsRepository.loadAll(app)
-        val slotName = refreshed.firstOrNull { it.id == slotId }?.name ?: "Akun $slotId"
+        val slotName = refreshed.firstOrNull { it.id == slotId }?.name ?: SlotPrefsRepository.defaultNameFor(slotId)
         _uiState.update {
             it.copy(
                 slots = refreshed,
@@ -1226,7 +1432,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val app = getApplication<Application>()
         SlotPrefsRepository.setMuseAiLink(app, slotId, linked = false, handle = "")
         val refreshed = SlotPrefsRepository.loadAll(app)
-        val slotName = refreshed.firstOrNull { it.id == slotId }?.name ?: "Akun $slotId"
+        val slotName = refreshed.firstOrNull { it.id == slotId }?.name ?: SlotPrefsRepository.defaultNameFor(slotId)
         _uiState.update {
             it.copy(
                 slots = refreshed,
@@ -1383,12 +1589,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun autoConnectCountry(countryCode: String) {
         if (_uiState.value.isAutoScanningProxy) return
-        val cc = if (countryCode.equals("SG", ignoreCase = true)) "SG" else "US"
+        val cc = if (countryCode.equals("SG", ignoreCase = true)) "SG" else "JP"
         _uiState.update {
             it.copy(
                 isAutoScanningProxy = true,
                 autoScanCountry = cc,
-                autoScanStatus = "Mencari server ${if (cc == "SG") "Singapura" else "Amerika"} tercepat...",
+                autoScanStatus = "Mencari server ${if (cc == "SG") "Singapura" else "Jepang"} tercepat...",
                 autoScanError = "",
             )
         }
@@ -1448,7 +1654,11 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val ipRes = IpCheckResult(
             isSuccess = true,
             ip = node.verifiedIp.ifBlank { node.host },
-            country = if (node.countryCode == "SG") "Singapore" else "United States",
+            country = when (node.countryCode.uppercase(Locale.US)) {
+                "SG" -> "Singapore"
+                "JP" -> "Japan"
+                else -> node.countryCode
+            },
             countryCode = node.countryCode,
             city = node.verifiedCity,
             timeZone = node.verifiedTimeZone.ifBlank { targetRegion.defaultTimeZoneId },
@@ -1532,57 +1742,57 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (state.isLofiPlaying) {
             lofiEngine.pause()
-            _uiState.update { it.copy(isLofiPlaying = false) }
+            _uiState.update { it.copy(isLofiPlaying = false, isLofiBuffering = false) }
         } else {
             val track = state.activeLofiTrack
-            lofiEngine.configure(
-                track = track,
+            consecutiveYtErrors = 0
+            lofiEngine.syncState(
+                playing = true,
                 volume = state.lofiVolume,
                 rainEnabled = state.lofiRainEnabled,
                 vinylEnabled = state.lofiVinylEnabled,
             )
-            lofiEngine.play(track)
             _uiState.update {
                 it.copy(
                     isLofiPlaying = true,
-                    lofiDurationSec = track.durationSec,
-                    wakingToast = "Memutar Lofi: ${track.title}",
+                    isLofiBuffering = true,
+                    lofiErrorMessage = null,
+                    lofiDurationSec = if (track.isLive) 0 else track.durationSec,
+                    wakingToast = "YouTube Lofi: ${track.title}",
                 )
             }
             scheduleToastClear()
         }
     }
 
-    fun selectLofiTrack(track: LofiTrack, autoPlay: Boolean = true) {
+    fun selectLofiTrack(track: LofiTrack, autoPlay: Boolean = true, fromErrorSkip: Boolean = false) {
         val state = _uiState.value
-        val useRain = track.defaultRain || state.lofiRainEnabled
-        val useVinyl = track.defaultVinyl || state.lofiVinylEnabled
-        lofiEngine.configure(
-            track = track,
-            volume = state.lofiVolume,
-            rainEnabled = track.defaultRain,
-            vinylEnabled = track.defaultVinyl,
-        )
         val shouldPlay = autoPlay || state.isLofiPlaying
-        if (shouldPlay) {
-            lofiEngine.play(track)
+        if (!fromErrorSkip) {
+            consecutiveYtErrors = 0
         }
+        lofiEngine.syncState(
+            playing = shouldPlay,
+            volume = state.lofiVolume,
+            rainEnabled = state.lofiRainEnabled,
+            vinylEnabled = state.lofiVinylEnabled,
+        )
         _uiState.update {
             it.copy(
                 activeLofiTrackId = track.id,
                 isLofiPlaying = shouldPlay,
-                lofiRainEnabled = track.defaultRain,
-                lofiVinylEnabled = track.defaultVinyl,
+                isLofiBuffering = shouldPlay,
+                lofiErrorMessage = if (fromErrorSkip) it.lofiErrorMessage else null,
                 lofiPositionSec = 0,
-                lofiDurationSec = track.durationSec,
-                wakingToast = if (shouldPlay) "Lofi: ${track.title}" else null,
+                lofiDurationSec = if (track.isLive) 0 else track.durationSec,
+                wakingToast = if (shouldPlay) "Memutar: ${track.artist} — ${track.title}" else null,
             )
         }
         persistLofiPrefs()
         if (shouldPlay) scheduleToastClear()
     }
 
-    fun nextLofiTrack() {
+    fun nextLofiTrack(fromErrorSkip: Boolean = false) {
         val state = _uiState.value
         val list = state.lofiTracks
         if (list.isEmpty()) return
@@ -1593,7 +1803,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             list[(curIdx + 1) % list.size]
         }
-        selectLofiTrack(nextTrack, autoPlay = true)
+        selectLofiTrack(nextTrack, autoPlay = true, fromErrorSkip = fromErrorSkip)
     }
 
     fun prevLofiTrack() {
@@ -1617,11 +1827,9 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setLofiVolume(vol: Float) {
         val clamped = vol.coerceIn(0f, 1f)
-        _uiState.update {
-            it.copy(lofiVolume = clamped)
-        }
+        _uiState.update { it.copy(lofiVolume = clamped) }
         val state = _uiState.value
-        lofiEngine.updateMix(clamped, state.lofiRainEnabled, state.lofiVinylEnabled)
+        lofiEngine.syncState(state.isLofiPlaying, clamped, state.lofiRainEnabled, state.lofiVinylEnabled)
         persistLofiPrefs()
     }
 
@@ -1629,7 +1837,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val next = !_uiState.value.lofiRainEnabled
         _uiState.update { it.copy(lofiRainEnabled = next) }
         val state = _uiState.value
-        lofiEngine.updateMix(state.lofiVolume, next, state.lofiVinylEnabled)
+        lofiEngine.syncState(state.isLofiPlaying, state.lofiVolume, next, state.lofiVinylEnabled)
         persistLofiPrefs()
     }
 
@@ -1637,7 +1845,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val next = !_uiState.value.lofiVinylEnabled
         _uiState.update { it.copy(lofiVinylEnabled = next) }
         val state = _uiState.value
-        lofiEngine.updateMix(state.lofiVolume, state.lofiRainEnabled, next)
+        lofiEngine.syncState(state.isLofiPlaying, state.lofiVolume, state.lofiRainEnabled, next)
         persistLofiPrefs()
     }
 
@@ -1653,6 +1861,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isLofiPlaying = false,
+                        isLofiBuffering = false,
                         lofiSleepMinutes = 0,
                         wakingToast = "Timer tidur selesai • musik Lofi dijeda.",
                     )
@@ -1669,12 +1878,59 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         scheduleToastClear()
     }
 
-    private fun handleLofiTrackCompleted() {
+    fun onYouTubeStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
+        if (isPlaying && !isBuffering) {
+            consecutiveYtErrors = 0
+        }
+        _uiState.update { state ->
+            state.copy(
+                isLofiBuffering = if (state.isLofiPlaying) isBuffering else false,
+                lofiErrorMessage = if (isPlaying && !isBuffering) null else state.lofiErrorMessage,
+            )
+        }
+    }
+
+    fun onYouTubeProgress(posSec: Int, durSec: Int) {
+        _uiState.update { state ->
+            if (state.activeLofiTrack.isLive) {
+                state.copy(lofiPositionSec = posSec, lofiDurationSec = 0)
+            } else {
+                state.copy(
+                    lofiPositionSec = posSec,
+                    lofiDurationSec = if (durSec > 0) durSec else state.activeLofiTrack.durationSec,
+                )
+            }
+        }
+    }
+
+    fun onYouTubeError(code: Int, message: String) {
+        val state = _uiState.value
+        _uiState.update {
+            it.copy(
+                isLofiBuffering = false,
+                lofiErrorMessage = message,
+            )
+        }
+        // Auto-skip embed-restricted videos up to 3 times if playing
+        if (state.isLofiPlaying && (code == 101 || code == 150 || code == 153 || code == 100) && consecutiveYtErrors < 3) {
+            consecutiveYtErrors++
+            viewModelScope.launch {
+                delay(900L)
+                if (_uiState.value.isLofiPlaying) {
+                    nextLofiTrack(fromErrorSkip = true)
+                }
+            }
+        } else if (code == -1) {
+            lofiEngine.pause()
+            _uiState.update { it.copy(isLofiPlaying = false) }
+        }
+    }
+
+    fun handleLofiTrackCompleted() {
         val state = _uiState.value
         if (!state.isLofiPlaying) return
         if (state.lofiRepeatOne) {
-            lofiEngine.play(state.activeLofiTrack)
-            _uiState.update { it.copy(lofiPositionSec = 0) }
+            _uiState.update { it.copy(lofiPositionSec = 0, lofiReplayToken = it.lofiReplayToken + 1L) }
         } else {
             nextLofiTrack()
         }

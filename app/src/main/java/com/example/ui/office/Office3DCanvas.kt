@@ -67,6 +67,8 @@ private class WalkerState(
     var isToiletPose: Boolean = false,
     var isWashingHands: Boolean = false,
     var isTalking: Boolean = false,
+    val pathQueue: MutableList<Pair<Float, Float>> = mutableListOf(),
+    var pathDestKey: String = "",
 )
 
 @Composable
@@ -150,7 +152,7 @@ fun Office3DCanvas(
         val baseUnit = baseUnitFor(viewport)
         when {
             cmd.zoomDelta != 0f -> {
-                val z = (userZoom + cmd.zoomDelta).coerceIn(0.62f, 2.75f)
+                val z = (userZoom + cmd.zoomDelta).coerceIn(0.78f, 2.75f)
                 targetZoom = z
                 targetPan = clampPanToWorld(userPan, z, viewport, yawRad)
                 animatingCamera = true
@@ -161,12 +163,12 @@ fun Office3DCanvas(
                 animatingCamera = true
             }
             cmd.centerX == 0f && cmd.centerY == 0f -> {
-                targetZoom = cmd.zoom.coerceIn(0.62f, 2.75f)
+                targetZoom = cmd.zoom.coerceIn(0.78f, 2.75f)
                 targetPan = Offset.Zero
                 animatingCamera = true
             }
             else -> {
-                val z = cmd.zoom.coerceIn(0.65f, 2.55f)
+                val z = cmd.zoom.coerceIn(0.78f, 2.55f)
                 val dx = cmd.centerX - pivotX
                 val dy = cmd.centerY - pivotY
                 val c = cos(yawRad.toDouble()).toFloat()
@@ -387,6 +389,52 @@ fun Office3DCanvas(
                     return false
                 }
 
+                fun navigateTo(
+                    w: WalkerState,
+                    destX: Float,
+                    destY: Float,
+                    destKey: String,
+                    floor: Int,
+                    maxSpeed: Float,
+                    arrivalDist: Float,
+                    dt: Float,
+                    applySeparation: Boolean = true,
+                ): Boolean {
+                    val lastPt = w.pathQueue.lastOrNull()
+                    if (w.pathDestKey != destKey || lastPt == null || hypot(lastPt.first - destX, lastPt.second - destY) > 0.45f) {
+                        w.pathQueue.clear()
+                        w.pathQueue.addAll(OfficeFloorPlan.findPath(w.x, w.y, destX, destY))
+                        w.pathDestKey = destKey
+                    }
+                    while (w.pathQueue.size > 1) {
+                        val nextWp = w.pathQueue.first()
+                        if (hypot(nextWp.first - w.x, nextWp.second - w.y) <= 0.34f) {
+                            w.pathQueue.removeAt(0)
+                        } else {
+                            break
+                        }
+                    }
+                    val activeWp = w.pathQueue.firstOrNull() ?: (destX to destY)
+                    val isFinal = w.pathQueue.size <= 1
+                    val stepArrival = if (isFinal) arrivalDist else 0.30f
+                    val stepSpeed = if (isFinal) maxSpeed else maxSpeed * 1.12f
+                    val arrivedStep = steerToward(
+                        w = w,
+                        tx = activeWp.first,
+                        ty = activeWp.second,
+                        floor = floor,
+                        maxSpeed = stepSpeed,
+                        arrivalDist = stepArrival,
+                        dt = dt,
+                        applySeparation = applySeparation,
+                    )
+                    if (arrivedStep && !isFinal) {
+                        w.pathQueue.removeAt(0)
+                        return false
+                    }
+                    return arrivedStep && isFinal
+                }
+
                 var billiardWalkIdx = 0
                 var swimWalkIdx = 0
                 var toiletWalkIdx = 0
@@ -414,6 +462,8 @@ fun Office3DCanvas(
                         w.isWashingHands = false
                         w.isTalking = false
                         w.toiletStageSec = 0f
+                        w.pathQueue.clear()
+                        w.pathDestKey = "SLEEP"
                         w.wasSleeping = true
                         return@forEachIndexed
                     }
@@ -430,7 +480,7 @@ fun Office3DCanvas(
                         CharacterActivity.BILLIARD -> {
                             val bSlot = billiardWalkIdx++
                             val (bx, by) = OfficeFloorPlan.billiardSpotFor(bSlot)
-                            val arrived = steerToward(w, bx, by, floor = 2, maxSpeed = 1.05f, arrivalDist = 0.07f, dt = dt, applySeparation = false)
+                            val arrived = navigateTo(w, bx, by, "BILLIARD_$bSlot", floor = 2, maxSpeed = 1.08f, arrivalDist = 0.08f, dt = dt, applySeparation = false)
                             if (arrived) {
                                 turnToward(w, if (bSlot % 2 == 0) 1f else -1f, 0f, dt, rate = 8.5f)
                             }
@@ -440,9 +490,9 @@ fun Office3DCanvas(
                         }
                         CharacterActivity.COFFEE -> {
                             val (cx, cy) = OfficeFloorPlan.coffeeSpotFor(idx)
-                            val arrived = steerToward(w, cx, cy, floor = 1, maxSpeed = 1.02f, arrivalDist = 0.09f, dt = dt)
+                            val arrived = navigateTo(w, cx, cy, "COFFEE_$idx", floor = 1, maxSpeed = 1.05f, arrivalDist = 0.09f, dt = dt)
                             if (arrived) {
-                                turnToward(w, -1f, 0.25f, dt, rate = 6.5f)
+                                turnToward(w, 0f, -1f, dt, rate = 6.5f)
                             }
                             w.isTalking = hasActiveBubble
                             w.wasSleeping = false
@@ -459,6 +509,8 @@ fun Office3DCanvas(
                             w.isWalking = false
                             w.isTalking = false
                             w.walkPhase += dt * 4.5f
+                            w.pathQueue.clear()
+                            w.pathDestKey = "SWIM"
                             w.wasSleeping = false
                             return@forEachIndexed
                         }
@@ -471,7 +523,11 @@ fun Office3DCanvas(
                             } else {
                                 OfficeFloorPlan.toiletStallSpotFor(tSlot)
                             }
-                            val arrived = steerToward(w, tx, ty, floor = 1, maxSpeed = 1.08f, arrivalDist = 0.07f, dt = dt, applySeparation = false)
+                            val arrived = navigateTo(
+                                w, tx, ty,
+                                destKey = if (washingPhase) "SINK_$tSlot" else "STALL_$tSlot",
+                                floor = 1, maxSpeed = 1.12f, arrivalDist = 0.07f, dt = dt, applySeparation = false,
+                            )
                             if (arrived) {
                                 w.isToiletPose = !washingPhase
                                 w.isWashingHands = washingPhase
@@ -487,7 +543,7 @@ fun Office3DCanvas(
                         CharacterActivity.CHATTING -> {
                             val cSlot = chatWalkIdx++
                             val spot = OfficeFloorPlan.chatPairSpotFor(cSlot / 2, (cSlot % 2) == 1)
-                            val arrived = steerToward(w, spot.x, spot.y, floor = spot.floor, maxSpeed = 1.02f, arrivalDist = 0.08f, dt = dt, applySeparation = false)
+                            val arrived = navigateTo(w, spot.x, spot.y, "CHAT_$cSlot", floor = spot.floor, maxSpeed = 1.06f, arrivalDist = 0.08f, dt = dt, applySeparation = false)
                             if (arrived) {
                                 w.isTalking = true
                                 turnToward(w, spot.partnerX - w.x, spot.partnerY - w.y, dt, rate = 8.2f)
@@ -514,6 +570,8 @@ fun Office3DCanvas(
                         w.waypointIdx = nextIdx
                         w.targetX = nx
                         w.targetY = ny
+                        w.pathQueue.clear()
+                        w.pathDestKey = ""
                         w.waitSec = 0.9f
                         w.wasSleeping = false
                     }
@@ -531,13 +589,14 @@ fun Office3DCanvas(
                             turnToward(w, w.targetX - w.x, w.targetY - w.y, dt, rate = 3.2f)
                         }
                     } else {
-                        val arrived = steerToward(
+                        val arrived = navigateTo(
                             w = w,
-                            tx = w.targetX,
-                            ty = w.targetY,
+                            destX = w.targetX,
+                            destY = w.targetY,
+                            destKey = "ZONE_${slot.zone.id}_${w.waypointIdx}",
                             floor = slot.zone.floor,
-                            maxSpeed = 0.74f,
-                            arrivalDist = 0.10f,
+                            maxSpeed = 0.80f,
+                            arrivalDist = 0.12f,
                             dt = dt,
                             applySeparation = true,
                         )
@@ -642,7 +701,7 @@ fun Office3DCanvas(
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     animatingCamera = false
-                    val nextZoom = (userZoom * zoom).coerceIn(0.62f, 2.75f)
+                    val nextZoom = (userZoom * zoom).coerceIn(0.78f, 2.75f)
                     userZoom = nextZoom
                     userPan = clampPanToWorld(userPan + pan, nextZoom, size, yawRad)
                 }
@@ -803,6 +862,7 @@ fun Office3DCanvas(
                         isTalking = sc.isTalking,
                         isToiletPose = sc.isToiletPose,
                         isWashingHands = sc.isWashingHands,
+                        isCoffee = sc.isCoffee,
                         facingDx = sc.facingDx,
                         facingDy = sc.facingDy,
                         walkBlend = sc.walkBlend,

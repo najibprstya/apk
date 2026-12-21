@@ -75,31 +75,18 @@ enum class RegionProfile(
         longitude = 103.8198,
         accentHex = 0xFF059669,
     ),
-    US_EAST(
-        key = "US_EAST",
-        badgeCode = "US-E",
-        label = "Amerika (New York)",
-        subtitle = "America/New_York • EST/EDT",
-        defaultTimeZoneId = "America/New_York",
-        shortTzLabel = "EST/EDT",
-        localeTag = "en-US",
-        acceptLanguage = "en-US,en;q=0.9",
-        latitude = 40.7128,
-        longitude = -74.0060,
-        accentHex = 0xFF2563EB,
-    ),
-    US_WEST(
-        key = "US_WEST",
-        badgeCode = "US-W",
-        label = "Amerika (Los Angeles)",
-        subtitle = "America/Los_Angeles • PST/PDT",
-        defaultTimeZoneId = "America/Los_Angeles",
-        shortTzLabel = "PST/PDT",
-        localeTag = "en-US",
-        acceptLanguage = "en-US,en;q=0.9",
-        latitude = 34.0522,
-        longitude = -118.2437,
-        accentHex = 0xFF4F46E5,
+    JAPAN(
+        key = "JP",
+        badgeCode = "JP",
+        label = "Jepang",
+        subtitle = "Asia/Tokyo • JST (UTC+9)",
+        defaultTimeZoneId = "Asia/Tokyo",
+        shortTzLabel = "JST",
+        localeTag = "ja-JP",
+        acceptLanguage = "ja-JP,ja;q=0.9,en-US;q=0.8",
+        latitude = 35.6762,
+        longitude = 139.6503,
+        accentHex = 0xFFE11D48,
     ),
     CUSTOM(
         key = "CUSTOM",
@@ -116,8 +103,12 @@ enum class RegionProfile(
     );
 
     companion object {
-        fun fromKey(key: String?): RegionProfile =
-            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: DEFAULT
+        fun fromKey(key: String?): RegionProfile = when (key?.uppercase(Locale.US)) {
+            "SG", "SINGAPORE" -> SINGAPORE
+            "JP", "JAPAN" -> JAPAN
+            "CUSTOM" -> CUSTOM
+            else -> DEFAULT
+        }
     }
 }
 
@@ -172,7 +163,7 @@ data class ProxyServerProfile(
 data class NetworkProxyConfig(
     val selectedRegion: RegionProfile = RegionProfile.DEFAULT,
     val lockTimeZone: Boolean = false,
-    val customTimeZoneId: String = "America/New_York",
+    val customTimeZoneId: String = "Asia/Tokyo",
     val spoofLocale: Boolean = true,
     val spoofGeolocation: Boolean = true,
     val proxyEnabled: Boolean = false,
@@ -218,8 +209,7 @@ data class NetworkProxyConfig(
     companion object {
         fun defaultProfiles(): Map<String, ProxyServerProfile> = mapOf(
             RegionProfile.SINGAPORE.key to ProxyServerProfile(RegionProfile.SINGAPORE.key),
-            RegionProfile.US_EAST.key to ProxyServerProfile(RegionProfile.US_EAST.key),
-            RegionProfile.US_WEST.key to ProxyServerProfile(RegionProfile.US_WEST.key),
+            RegionProfile.JAPAN.key to ProxyServerProfile(RegionProfile.JAPAN.key),
             RegionProfile.CUSTOM.key to ProxyServerProfile(RegionProfile.CUSTOM.key),
         )
     }
@@ -369,7 +359,7 @@ class LocalProxyRelay(
 
     private fun markNodeFailed(p: ProxyServerProfile) {
         val key = nodeKey(p)
-        cooldownUntilMs[key] = System.currentTimeMillis() + 45_000L
+        cooldownUntilMs[key] = System.currentTimeMillis() + 25_000L
         synchronized(poolLock) {
             if (pool.size > 1 && pool.getOrNull(activeIndex)?.let { nodeKey(it) } == key) {
                 val now = System.currentTimeMillis()
@@ -424,8 +414,9 @@ class LocalProxyRelay(
                 clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                 clientOut.flush()
                 tunnelEstablished = true
-                client.soTimeout = 120_000
-                openedSock.soTimeout = 120_000
+                // Keep live HTTPS/HTTP2/SSE tunnels open without spurious 120s idle disconnects
+                client.soTimeout = 0
+                openedSock.soTimeout = 0
                 pumpBidirectional(
                     client,
                     clientIn,
@@ -499,8 +490,8 @@ class LocalProxyRelay(
                 }
                 remOut.flush()
                 tunnelEstablished = true
-                client.soTimeout = 120_000
-                activeSock.soTimeout = 120_000
+                client.soTimeout = 0
+                activeSock.soTimeout = 0
                 pumpBidirectional(client, clientIn, clientOut, activeSock, activeSock.getInputStream(), remOut)
             }
         } catch (_: Exception) {
@@ -936,13 +927,18 @@ object NetworkProxyRepository {
                 }
             }
         }
-        val selectedRegion = RegionProfile.fromKey(json.optString("selectedRegion", RegionProfile.DEFAULT.key))
+        val rawRegionKey = json.optString("selectedRegion", RegionProfile.DEFAULT.key)
+        val wasLegacyUs = rawRegionKey.equals("US_EAST", ignoreCase = true) ||
+            rawRegionKey.equals("US_WEST", ignoreCase = true) ||
+            rawRegionKey.equals("US", ignoreCase = true)
+        val selectedRegion = RegionProfile.fromKey(rawRegionKey)
         val activeAfterScrub = profilesMap[selectedRegion.key]
-        val wasUsingLegacy = scrubbedLegacy && (activeAfterScrub == null || !activeAfterScrub.isValid)
+        val wasUsingLegacy = wasLegacyUs || (scrubbedLegacy && (activeAfterScrub == null || !activeAfterScrub.isValid))
         val loaded = NetworkProxyConfig(
             selectedRegion = if (wasUsingLegacy) RegionProfile.DEFAULT else selectedRegion,
             lockTimeZone = if (wasUsingLegacy) false else json.optBoolean("lockTimeZone", false),
-            customTimeZoneId = json.optString("customTimeZoneId", "America/New_York"),
+            customTimeZoneId = json.optString("customTimeZoneId", "Asia/Tokyo")
+                .let { if (it.startsWith("America/")) "Asia/Tokyo" else it },
             spoofLocale = json.optBoolean("spoofLocale", true),
             spoofGeolocation = json.optBoolean("spoofGeolocation", true),
             proxyEnabled = if (wasUsingLegacy) false else json.optBoolean("proxyEnabled", false),
@@ -954,7 +950,7 @@ object NetworkProxyRepository {
             profiles = profilesMap,
             updatedAtMs = json.optLong("updatedAtMs", 0L),
         )
-        if (scrubbedLegacy) {
+        if (scrubbedLegacy || wasLegacyUs) {
             save(context, loaded)
         }
         loaded
@@ -1012,11 +1008,13 @@ object NetworkProxyRepository {
                 val host = obj.optString("host", "").trim()
                 val port = obj.optInt("port", -1)
                 if (host.isEmpty() || port !in 1..65535) continue
+                val countryCode = obj.optString("countryCode", "JP").uppercase(Locale.US)
+                if (countryCode != "SG" && countryCode != "JP") continue
                 add(
                     PublicProxyCandidate(
                         host = host,
                         port = port,
-                        countryCode = obj.optString("countryCode", "US"),
+                        countryCode = countryCode,
                         protocol = ProxyProtocol.fromName(obj.optString("protocol", ProxyProtocol.HTTP.name)),
                         source = obj.optString("source", "Auto"),
                         latencyMs = obj.optLong("latencyMs", 0L),
@@ -1147,7 +1145,7 @@ object NetworkProxyRepository {
                     museReachable = museOk,
                     googleReachable = googleOk,
                     errorMessage = if (!museOk) {
-                        "Proxy terhubung ke cek IP, tetapi gagal membuka muse.ai. Gunakan Scan SG/US atau ganti server."
+                        "Proxy terhubung ke cek IP, tetapi gagal membuka muse.ai. Gunakan Scan SG / Scan Jepang atau ganti server."
                     } else {
                         ""
                     },
@@ -1211,7 +1209,7 @@ object NetworkProxyRepository {
         val hostPort = "${profile.cleanHost}:${profile.port ?: 8080}"
         return when {
             combined.contains("502") ->
-                "Server proxy $hostPort membalas HTTP 502 Bad Gateway — node/sesi proxy sedang offline atau masa berlakunya habis. Pakai 'Scan SG' / 'Scan Amerika' atau ganti proxy baru."
+                "Server proxy $hostPort membalas HTTP 502 Bad Gateway — node/sesi proxy sedang offline atau masa berlakunya habis. Pakai 'Scan SG' / 'Scan Jepang' atau ganti proxy baru."
             combined.contains("407") ->
                 "Proxy $hostPort menolak Username/Password (HTTP 407). Periksa kredensial atau ganti proxy."
             combined.contains("403") ->
@@ -1221,7 +1219,7 @@ object NetworkProxyRepository {
             combined.contains("refused") || combined.contains("reset") ->
                 "Proxy $hostPort menolak koneksi (port mati / tidak aktif)."
             statusLine.isNotBlank() ->
-                "Tunnel proxy $hostPort gagal ($statusLine). Coba Scan SG/US atau ganti server."
+                "Tunnel proxy $hostPort gagal ($statusLine). Coba Scan SG / Scan Jepang atau ganti server."
             else ->
                 rawError.ifBlank { "Proxy $hostPort tidak merespons tunnel HTTPS." }
         }
@@ -1390,12 +1388,12 @@ object NetworkProxyRepository {
                         ip = ip,
                         country = when (cc) {
                             "SG" -> "Singapore"
-                            "US" -> "United States"
+                            "JP" -> "Japan"
                             "ID" -> "Indonesia"
                             else -> cc
                         },
                         countryCode = cc,
-                        timeZone = if (cc == "SG" || cc == "US") region.defaultTimeZoneId else "",
+                        timeZone = if (cc == "SG" || cc == "JP") region.defaultTimeZoneId else "",
                         latencyMs = latency,
                         handshakeMs = latency,
                         usedProxy = useProxy,
@@ -1453,32 +1451,25 @@ object NetworkProxyRepository {
     fun regionForVerifiedNode(countryCode: String, tzId: String): RegionProfile {
         val cc = countryCode.uppercase(Locale.US)
         if (cc == "SG") return RegionProfile.SINGAPORE
-        if (cc == "US") {
-            val lowTz = tzId.lowercase(Locale.US)
-            return if (lowTz.contains("los_angeles") || lowTz.contains("pacific") || lowTz.contains("phoenix") || lowTz.contains("denver")) {
-                RegionProfile.US_WEST
-            } else {
-                RegionProfile.US_EAST
-            }
-        }
+        if (cc == "JP") return RegionProfile.JAPAN
         return RegionProfile.CUSTOM
     }
 
     /**
-     * Fetches live public HTTP/HTTPS & SOCKS5 proxies for SG or US from 4 independent sources,
+     * Fetches live public HTTP/HTTPS & SOCKS5 proxies for SG or JP from 5 independent sources,
      * filters with a fast TCP probe, then performs strict Stage-2 END-TO-END verification:
-     * 1. Cloudflare trace (confirms exit IP & country matches SG/US)
-     * 2. Google 204 / accounts.google.com (confirms real internet + Google OAuth routing)
-     * 3. https://muse.ai/ (confirms TLS CONNECT tunnel reaches Muse AI)
+     * 1. Cloudflare trace + api.country.is (confirms real GeoIP exit matches SG/JP & never Indonesia)
+     * 2. Anonymous HTTP header check (fail-closed rejection of transparent X-Forwarded-For proxies)
+     * 3. Google 204 / accounts.google.com + https://muse.ai/ (confirms TLS CONNECT tunnel & low jitter)
      */
     suspend fun fetchAndVerifyBestProxy(
         targetCountry: String,
         excludeKeys: Set<String> = emptySet(),
-        maxCandidatesToTest: Int = 360,
+        maxCandidatesToTest: Int = 450,
         onProgress: (String) -> Unit = {},
     ): AutoProxyScanResult = withContext(Dispatchers.IO) {
-        val cc = targetCountry.uppercase(Locale.US).let { if (it == "SG") "SG" else "US" }
-        val countryLabel = if (cc == "SG") "Singapura (SG)" else "Amerika (US)"
+        val cc = targetCountry.uppercase(Locale.US).let { if (it == "SG") "SG" else "JP" }
+        val countryLabel = if (cc == "SG") "Singapura (SG)" else "Jepang (JP)"
         onProgress("Mengambil daftar server $countryLabel tercepat...")
 
         val rawCandidates = fetchCandidatesFromPublicApis(cc)
@@ -1511,8 +1502,8 @@ object NetworkProxyRepository {
         }
 
         onProgress("Tes ping TCP cepat ${deduped.size} node $countryLabel (prioritas SOCKS5 anti-bocor)...")
-        val tcpSemaphore = Semaphore(36)
-        val tcpTimeout = if (cc == "SG") 750 else 1150
+        val tcpSemaphore = Semaphore(44)
+        val tcpTimeout = if (cc == "SG") 850 else 1100
         val reachable = coroutineScope {
             deduped.map { candidate ->
                 async {
@@ -1536,9 +1527,9 @@ object NetworkProxyRepository {
             )
         }
 
-        val httpsPool = reachable.take(48)
-        onProgress("${reachable.size} node cepat • Uji anonimitas IP, stabilitas 3x & Muse AI ($countryLabel)...")
-        val httpsSemaphore = Semaphore(12)
+        val httpsPool = reachable.take(64)
+        onProgress("${reachable.size} node cepat • Uji IP GeoIP $cc, anti-bocor, 3x ping & Muse AI ($countryLabel)...")
+        val httpsSemaphore = Semaphore(16)
         val verifiedAll = coroutineScope {
             httpsPool.map { candidate ->
                 async {
@@ -1553,7 +1544,7 @@ object NetworkProxyRepository {
         }
 
         // Strongly prefer low-latency stable nodes when any exist
-        val strictCutoff = if (cc == "SG") 450L else 750L
+        val strictCutoff = if (cc == "SG") 420L else 620L
         val fastTier = verifiedAll.filter { it.latencyMs <= strictCutoff }
         val finalList = if (fastTier.isNotEmpty()) fastTier else verifiedAll
 
@@ -1562,7 +1553,7 @@ object NetworkProxyRepository {
                 targetCountry = cc,
                 verifiedNodes = emptyList(),
                 testedCount = httpsPool.size,
-                errorMessage = "${reachable.size} node merespons TCP, tetapi belum ada yang stabil & cepat (< 1s) ke Muse AI. Coba scan ulang atau masukkan proxy pribadi.",
+                errorMessage = "${reachable.size} node merespons TCP, tetapi belum ada yang lolos GeoIP $cc & stabil ke Muse AI. Coba scan ulang atau gunakan VPN/proxy pribadi.",
             )
         } else {
             AutoProxyScanResult(
@@ -1594,7 +1585,7 @@ object NetworkProxyRepository {
 
         val proxyScrapeV4 = async(Dispatchers.IO) {
             runCatching {
-                val maxApiTimeout = if (cc == "SG") 1500 else 2500
+                val maxApiTimeout = if (cc == "SG") 1500 else 2200
                 val url = "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&format=json&country=$ccLow&timeout=$maxApiTimeout&ssl=all"
                 val req = Request.Builder().url(url).header("User-Agent", BROWSER_UA).build()
                 directClient.newCall(req).execute().use { resp ->
@@ -1605,9 +1596,9 @@ object NetworkProxyRepository {
                             val obj = arr.optJSONObject(i) ?: continue
                             if (obj.has("alive") && !obj.optBoolean("alive", true)) continue
                             val uptime = obj.optDouble("uptime", 60.0)
-                            if (uptime < 40.0) continue
+                            if (uptime < 45.0) continue
                             val avgTimeout = obj.optDouble("average_timeout", 0.0).toLong()
-                            if (avgTimeout > 3000L) continue
+                            if (avgTimeout > 2800L) continue
                             val ip = obj.optString("ip", "").trim()
                             val port = obj.optInt("port", -1)
                             if (ip.isEmpty() || port !in 1..65535) continue
@@ -1660,7 +1651,7 @@ object NetworkProxyRepository {
 
         val geoNode = async(Dispatchers.IO) {
             runCatching {
-                val url = "https://proxylist.geonode.com/api/proxy-list?limit=100&page=1&sort_by=responseTime&sort_type=asc&country=$cc&protocols=http%2Chttps%2Csocks5"
+                val url = "https://proxylist.geonode.com/api/proxy-list?limit=150&page=1&sort_by=responseTime&sort_type=asc&country=$cc&protocols=http%2Chttps%2Csocks5"
                 val req = Request.Builder().url(url).header("User-Agent", BROWSER_UA).build()
                 directClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList<PublicProxyCandidate>()
@@ -1671,15 +1662,22 @@ object NetworkProxyRepository {
                             val upTime = obj.optDouble("upTime", 50.0)
                             if (upTime < 45.0) continue
                             val respMs = obj.optLong("responseTime", obj.optLong("latency", 0L))
-                            if (respMs > 2800L) continue
+                            if (respMs > 2600L) continue
                             val ip = obj.optString("ip", "").trim()
                             val port = obj.optString("port", "").toIntOrNull() ?: continue
                             if (ip.isEmpty() || port !in 1..65535) continue
                             val protos = obj.optJSONArray("protocols")
+                            val hasSocks5 = (0 until (protos?.length() ?: 0)).any {
+                                protos?.optString(it)?.equals("socks5", ignoreCase = true) == true
+                            }
                             val hasHttp = (0 until (protos?.length() ?: 0)).any {
                                 protos?.optString(it)?.lowercase(Locale.US)?.startsWith("http") == true
                             }
-                            val proto = if (hasHttp) ProxyProtocol.HTTP else ProxyProtocol.SOCKS5
+                            val proto = when {
+                                hasSocks5 -> ProxyProtocol.SOCKS5
+                                hasHttp -> ProxyProtocol.HTTP
+                                else -> continue
+                            }
                             add(
                                 PublicProxyCandidate(
                                     host = ip,
@@ -1699,7 +1697,51 @@ object NetworkProxyRepository {
             }.getOrDefault(emptyList())
         }
 
-        listOf(proxyScrapeV4, proxiflyCdn, proxiflyRaw, geoNode)
+        val vakhovFresh = async(Dispatchers.IO) {
+            runCatching {
+                val url = "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/proxylist.json"
+                val req = Request.Builder().url(url).header("User-Agent", BROWSER_UA).build()
+                directClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList<PublicProxyCandidate>()
+                    val arr = JSONArray(resp.body?.string().orEmpty())
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val itemCc = obj.optString("country_code", obj.optString("country", ""))
+                                .uppercase(Locale.US).trim()
+                            if (itemCc != cc) continue
+                            val ip = obj.optString("ip", "").trim()
+                            val port = obj.optString("port", "").toIntOrNull()
+                                ?: obj.optInt("port", -1)
+                            if (ip.isEmpty() || port !in 1..65535) continue
+                            val isSocks5 = obj.optString("socks5", "0") == "1" || obj.optBoolean("socks5", false)
+                            val isHttp = obj.optString("http", "0") == "1" || obj.optString("ssl", "0") == "1" ||
+                                obj.optBoolean("http", false) || obj.optBoolean("https", false)
+                            val proto = when {
+                                isSocks5 -> ProxyProtocol.SOCKS5
+                                isHttp -> ProxyProtocol.HTTP
+                                else -> continue
+                            }
+                            val ms = obj.optDouble("delay", 0.0).toLong().coerceAtLeast(0L)
+                            add(
+                                PublicProxyCandidate(
+                                    host = ip,
+                                    port = port,
+                                    countryCode = cc,
+                                    protocol = proto,
+                                    source = "FreshProxy",
+                                    latencyMs = ms,
+                                    uptimePct = obj.optInt("uptime", 70),
+                                    verifiedCity = obj.optString("city", ""),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        listOf(proxyScrapeV4, proxiflyCdn, proxiflyRaw, geoNode, vakhovFresh)
             .awaitAll()
             .flatten()
     }
@@ -1780,8 +1822,23 @@ object NetworkProxyRepository {
                 exitIp = trace["ip"].orEmpty().trim()
                 exitCountry = trace["loc"].orEmpty().uppercase(Locale.US).trim()
             }
-            if (exitIp.isEmpty()) return@runCatching null
-            if (exitCountry.isNotEmpty() && exitCountry != expectedCountry) return@runCatching null
+            if (exitIp.isEmpty() || exitCountry != expectedCountry) return@runCatching null
+
+            // Secondary GeoIP confirmation (MaxMind/Country.is) to ensure exit IP itself resolves
+            // to SG/JP rather than an Indonesian node routed via an offshore Cloudflare POP
+            val geoCountryOk = runCatching {
+                val geoReq = Request.Builder()
+                    .url("https://api.country.is/")
+                    .header("User-Agent", BROWSER_UA)
+                    .build()
+                client.newCall(geoReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use false
+                    val body = JSONObject(resp.body?.string().orEmpty())
+                    val cc2 = body.optString("country", "").uppercase(Locale.US).trim()
+                    cc2 == expectedCountry && cc2 != "ID"
+                }
+            }.getOrDefault(false)
+            if (!geoCountryOk) return@runCatching null
 
             // Reject transparent HTTP proxies that inject X-Forwarded-For / Via / Forwarded headers
             if (candidate.protocol == ProxyProtocol.HTTP) {
@@ -1813,13 +1870,13 @@ object NetworkProxyRepository {
             val sortedPings = pingSamples.sorted()
             val medianPingMs = sortedPings[sortedPings.size / 2]
             val jitterMs = sortedPings.last() - sortedPings.first()
-            val maxAllowedPing = if (expectedCountry == "SG") 720L else 1200L
-            val maxAllowedJitter = if (expectedCountry == "SG") 350L else 500L
+            val maxAllowedPing = if (expectedCountry == "SG") 720L else 980L
+            val maxAllowedJitter = if (expectedCountry == "SG") 350L else 450L
             if (medianPingMs > maxAllowedPing || jitterMs > maxAllowedJitter) return@runCatching null
 
-            val defaultTz = regionForVerifiedNode(exitCountry.ifBlank { expectedCountry }, candidate.verifiedTimeZone).defaultTimeZoneId
+            val defaultTz = regionForVerifiedNode(exitCountry, candidate.verifiedTimeZone).defaultTimeZoneId
             candidate.copy(
-                countryCode = exitCountry.ifBlank { expectedCountry },
+                countryCode = exitCountry,
                 latencyMs = medianPingMs,
                 jitterMs = jitterMs,
                 verifiedIp = exitIp,
@@ -1833,33 +1890,42 @@ object NetworkProxyRepository {
 
     private fun isTransparentHttpProxyLeakingIp(client: OkHttpClient, expectedExitIp: String): Boolean {
         val checkClient = client.newBuilder()
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .connectTimeout(2800, TimeUnit.MILLISECONDS)
+            .readTimeout(2800, TimeUnit.MILLISECONDS)
             .build()
-        return runCatching {
-            val req = Request.Builder()
-                .url("https://httpbin.org/headers")
-                .header("User-Agent", BROWSER_UA)
-                .build()
-            checkClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use false
-                val headersObj = JSONObject(resp.body?.string().orEmpty()).optJSONObject("headers")
-                    ?: return@use false
-                val keys = headersObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val kl = k.lowercase(Locale.US)
-                    val v = headersObj.optString(k, "").trim()
-                    if (kl == "via" || kl == "forwarded" || kl == "x-real-ip" || kl == "client-ip") {
-                        return@use true
+        val urls = listOf("https://httpbin.org/headers", "https://postman-echo.com/headers")
+        for (url in urls) {
+            val inspected = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", BROWSER_UA)
+                    .build()
+                checkClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val headersObj = JSONObject(resp.body?.string().orEmpty()).optJSONObject("headers")
+                        ?: return@use null
+                    val keys = headersObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val kl = k.lowercase(Locale.US)
+                        val v = headersObj.optString(k, "").trim()
+                        if (kl == "via" || kl == "forwarded" || kl == "x-real-ip" ||
+                            kl == "client-ip" || kl == "true-client-ip" || kl == "cf-connecting-ip" ||
+                            kl == "x-originating-ip"
+                        ) {
+                            return@use true
+                        }
+                        if (kl == "x-forwarded-for" && v.isNotEmpty() && !v.equals(expectedExitIp, ignoreCase = true)) {
+                            return@use true
+                        }
                     }
-                    if (kl == "x-forwarded-for" && v.isNotEmpty() && !v.equals(expectedExitIp, ignoreCase = true)) {
-                        return@use true
-                    }
+                    false
                 }
-                false
-            }
-        }.getOrDefault(false)
+            }.getOrNull()
+            if (inspected != null) return inspected
+        }
+        // Fail-closed: if neither header-echo service succeeded, do not trust unknown transparent HTTP proxies
+        return true
     }
 
     private fun buildLocalRelayClient(localPort: Int, timeoutSec: Long): OkHttpClient =

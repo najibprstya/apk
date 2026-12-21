@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -8,10 +9,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
+import com.example.audio.YouTubeLofiPlayer
 import com.example.data.AccountSlot
 import com.example.slots.BaseSlotActivity
 import com.example.slots.slotActivityClass
@@ -29,6 +38,7 @@ import com.example.ui.theme.MusengTheme
 class MainActivity : ComponentActivity() {
     private val viewModel: OfficeViewModel by viewModels()
     private var lastChatSlotId: Int = 1
+    private var ytLofiPlayer: YouTubeLofiPlayer? = null
 
     private val slotActivityLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -57,8 +67,39 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 
+        val player = YouTubeLofiPlayer(
+            context = this,
+            onStateChanged = { isPlaying, isBuffering ->
+                viewModel.onYouTubeStateChanged(isPlaying, isBuffering)
+            },
+            onProgress = { posSec, durSec ->
+                viewModel.onYouTubeProgress(posSec, durSec)
+            },
+            onEnded = {
+                viewModel.handleLofiTrackCompleted()
+            },
+            onError = { code, message ->
+                viewModel.onYouTubeError(code, message)
+            },
+        )
+        ytLofiPlayer = player
+
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(state.activeLofiTrackId, state.isLofiPlaying, state.lofiVolume) {
+                player.syncPlayback(
+                    track = state.activeLofiTrack,
+                    shouldPlay = state.isLofiPlaying,
+                    volume = state.lofiVolume,
+                )
+            }
+
+            LaunchedEffect(state.lofiReplayToken) {
+                if (state.lofiReplayToken > 0L && state.isLofiPlaying) {
+                    player.forceReload(state.activeLofiTrack, shouldPlay = true)
+                }
+            }
 
             LaunchedEffect(state.isNight) {
                 if (state.isNight) {
@@ -81,7 +122,15 @@ class MainActivity : ComponentActivity() {
             }
 
             MusengTheme(darkTheme = state.isNight) {
-                if (state.activeScreen == AppScreen.NETWORK) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Persistent tiny YouTube IFrame player keeps famous lofi streams playing in the background
+                    AndroidView(
+                        factory = { player.webView },
+                        modifier = Modifier
+                            .size(1.dp)
+                            .alpha(0.01f),
+                    )
+                    if (state.activeScreen == AppScreen.NETWORK) {
                     NetworkProxyScreen(
                         config = state.networkConfig,
                         isNight = state.isNight,
@@ -230,6 +279,8 @@ class MainActivity : ComponentActivity() {
                         durationSec = state.lofiDurationSec,
                         sleepMinutes = state.lofiSleepMinutes,
                         isNight = state.isNight,
+                        isBuffering = state.isLofiBuffering,
+                        errorMessage = state.lofiErrorMessage,
                         onTogglePlayPause = { viewModel.toggleLofiPlayPause() },
                         onSelectTrack = { viewModel.selectLofiTrack(it) },
                         onNext = { viewModel.nextLofiTrack() },
@@ -240,12 +291,20 @@ class MainActivity : ComponentActivity() {
                         onToggleRain = { viewModel.toggleLofiRain() },
                         onToggleVinyl = { viewModel.toggleLofiVinyl() },
                         onCycleSleepTimer = { viewModel.cycleLofiSleepTimer() },
+                        onOpenYouTube = {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.activeLofiTrack.youtubeUrl)))
+                            } catch (_: Throwable) {
+                                // Ignore if no browser/YouTube app available
+                            }
+                        },
                         onDismiss = { viewModel.setShowLofiDialog(false) },
                     )
                 }
 
                 if (state.showAboutDialog) {
                     AboutMusengDialog(onDismiss = { viewModel.setShowAbout(false) })
+                }
                 }
             }
         }
@@ -255,7 +314,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.reloadSlots()
         viewModel.reloadNetworkState()
-        viewModel.refreshNewsIfStale24h()
+        viewModel.refreshNewsIfStale()
+    }
+
+    override fun onDestroy() {
+        ytLofiPlayer?.release()
+        ytLofiPlayer = null
+        super.onDestroy()
     }
 
     private fun launchSlot(slot: AccountSlot, initialPrompt: String? = null, noAnim: Boolean = false) {

@@ -1000,7 +1000,7 @@ private fun TimeZoneLockCard(
                 OutlinedTextField(
                     value = draft.customTimeZoneId,
                     onValueChange = { onChange(draft.copy(customTimeZoneId = it)) },
-                    label = { Text("IANA Time Zone ID (contoh: America/Chicago)") },
+                    label = { Text("IANA Time Zone ID (contoh: Asia/Tokyo)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1166,7 +1166,7 @@ private fun AutoProxyCard(
                     }
                     Column {
                         Text(
-                            text = "Auto Scan Proxy SG & Amerika",
+                            text = "Auto Scan Proxy SG & Jepang",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = textPrimary,
                             maxLines = 1,
@@ -1176,7 +1176,7 @@ private fun AutoProxyCard(
                             text = if (isProxyActive) {
                                 "Aktif • $activeRegionCode • ${activeNodeLabel.ifBlank { "Proxy manual" }}"
                             } else {
-                                "1 ketuk scan otomatis node SG / US tercepat untuk Muse AI"
+                                "1 ketuk scan otomatis node SG / JP tercepat untuk Muse AI"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.8.sp),
                             color = if (isProxyActive) EmeraldOnline else textMuted,
@@ -1204,7 +1204,7 @@ private fun AutoProxyCard(
                 }
             }
 
-            // Primary 1-Tap Auto Scan Buttons: Singapura & Amerika
+            // Primary 1-Tap Auto Scan Buttons: Singapura & Jepang
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1243,15 +1243,15 @@ private fun AutoProxyCard(
                 }
 
                 Button(
-                    onClick = { onAutoConnect("US") },
+                    onClick = { onAutoConnect("JP") },
                     enabled = !isScanning,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("auto_connect_us_button"),
+                        .testTag("auto_connect_jp_button"),
                 ) {
-                    if (isScanning && scanCountry == "US") {
+                    if (isScanning && scanCountry == "JP") {
                         CircularProgressIndicator(
                             color = Color.White,
                             strokeWidth = 2.dp,
@@ -1267,7 +1267,7 @@ private fun AutoProxyCard(
                     }
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        "Scan Amerika",
+                        "Scan Jepang",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
@@ -1365,7 +1365,11 @@ private fun AutoProxyCard(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
                                 ),
-                                color = if (node.countryCode == "SG") Color(0xFF059669) else Color(0xFF2563EB),
+                                color = when (node.countryCode) {
+                                    "SG" -> Color(0xFF059669)
+                                    "JP" -> Color(0xFFE11D48)
+                                    else -> Color(0xFF7C3AED)
+                                },
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -1422,7 +1426,7 @@ private fun AutoProxyCard(
                         color = textPrimary,
                     )
                     Text(
-                        text = "WebView otomatis cari node SG/US baru saat error/timeout",
+                        text = "WebView otomatis cari node SG/JP baru saat error/timeout",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                         color = textMuted,
                     )
@@ -1530,7 +1534,7 @@ private fun ProxyConfigCard(
 
             if (isDefault) {
                 Text(
-                    text = "Pilih Singapura (SG), Amerika (New York / Los Angeles), atau Kustom di sebelah kiri untuk mengatur server proxy.",
+                    text = "Pilih Singapura (SG), Jepang (JP), atau Kustom di sebelah kiri untuk mengatur server proxy.",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                     color = textMuted,
                 )
@@ -1733,7 +1737,7 @@ private fun ProxyConfigCard(
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
-                    text = "Isi Host, Port, serta Username & Password (jika ada) untuk memakai proxy pribadi HTTP / SOCKS5 SG atau US. Semua WebView :acc1–:acc10 langsung melewati proxy yang aktif.",
+                    text = "Isi Host, Port, serta Username & Password (jika ada) untuk memakai proxy pribadi HTTP / SOCKS5 SG atau JP. Semua WebView :acc1–:acc10 langsung melewati proxy yang aktif.",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.8.sp),
                     color = textMuted,
                 )

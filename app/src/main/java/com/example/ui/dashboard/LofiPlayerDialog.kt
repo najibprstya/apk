@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -97,6 +98,8 @@ fun LofiPlayerDialog(
     durationSec: Int,
     sleepMinutes: Int,
     isNight: Boolean,
+    isBuffering: Boolean = false,
+    errorMessage: String? = null,
     onTogglePlayPause: () -> Unit,
     onSelectTrack: (LofiTrack) -> Unit,
     onNext: () -> Unit,
@@ -107,6 +110,7 @@ fun LofiPlayerDialog(
     onToggleRain: () -> Unit,
     onToggleVinyl: () -> Unit,
     onCycleSleepTimer: () -> Unit,
+    onOpenYouTube: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var selectedMood by remember { mutableStateOf(LofiMood.SEMUA) }
@@ -172,10 +176,21 @@ fun LofiPlayerDialog(
                             maxLines = 1,
                         )
                         Text(
-                            text = "${tracks.size} lagu santai offline • tanpa iklan & hemat kuota",
+                            text = "${tracks.size} radio & lagu lofi viral YouTube • putar latar belakang",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = textMuted,
                             maxLines = 1,
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenYouTube,
+                        modifier = Modifier.testTag("lofi_open_youtube_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Buka di YouTube",
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                     IconButton(
@@ -235,30 +250,36 @@ fun LofiPlayerDialog(
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
                                             Text(
-                                                text = activeTrack.mood.label.uppercase(),
+                                                text = activeTrack.badgeLabel,
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontSize = 8.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     letterSpacing = 0.6.sp,
                                                 ),
-                                                color = Color.White.copy(alpha = 0.9f),
+                                                color = Color.White,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(Color.Black.copy(alpha = 0.28f))
+                                                    .background(
+                                                        if (activeTrack.isLive) Color(0xFFDC2626) else Color.Black.copy(alpha = 0.30f),
+                                                    )
                                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                             )
                                             Text(
-                                                text = "${activeTrack.bpm} BPM • ${activeTrack.keyLabel}",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                color = Color.White.copy(alpha = 0.85f),
+                                                text = activeTrack.artist,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                color = Color.White.copy(alpha = 0.90f),
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = activeTrack.title,
                                             style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 13.5.sp,
+                                                fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold,
                                             ),
                                             color = Color.White,
@@ -268,7 +289,7 @@ fun LofiPlayerDialog(
                                         Text(
                                             text = activeTrack.subtitle,
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
-                                            color = Color.White.copy(alpha = 0.82f),
+                                            color = Color.White.copy(alpha = 0.84f),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -278,14 +299,14 @@ fun LofiPlayerDialog(
 
                             // Progress bar
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                val progress = if (durationSec > 0) {
-                                    (positionSec.toFloat() / durationSec.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0f
+                                val progress = when {
+                                    activeTrack.isLive && isPlaying -> 1f
+                                    durationSec > 0 -> (positionSec.toFloat() / durationSec.toFloat()).coerceIn(0f, 1f)
+                                    else -> 0f
                                 }
                                 LinearProgressIndicator(
                                     progress = { progress },
-                                    color = accent,
+                                    color = if (activeTrack.isLive) Color(0xFFEF4444) else accent,
                                     trackColor = borderColor,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -297,20 +318,31 @@ fun LofiPlayerDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = formatSec(positionSec),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                        color = textMuted,
+                                        text = if (activeTrack.isLive) "LIVE" else formatSec(positionSec),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.5.sp,
+                                            fontWeight = if (activeTrack.isLive) FontWeight.Bold else FontWeight.Normal,
+                                        ),
+                                        color = if (activeTrack.isLive) Color(0xFFEF4444) else textMuted,
                                     )
                                     Text(
-                                        text = if (isPlaying) "Sedang Diputar" else "Dijeda",
+                                        text = when {
+                                            isPlaying && isBuffering -> "Menghubungkan..."
+                                            isPlaying -> "YouTube Diputar"
+                                            else -> "Dijeda"
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontSize = 9.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         ),
-                                        color = if (isPlaying) EmeraldOnline else textMuted,
+                                        color = when {
+                                            isPlaying && isBuffering -> Color(0xFFF59E0B)
+                                            isPlaying -> EmeraldOnline
+                                            else -> textMuted
+                                        },
                                     )
                                     Text(
-                                        text = formatSec(durationSec),
+                                        text = if (activeTrack.isLive) "24/7" else formatSec(durationSec),
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                         color = textMuted,
                                     )
@@ -510,6 +542,24 @@ fun LofiPlayerDialog(
                             }
                         }
 
+                        if (!errorMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    color = if (isNight) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 4.dp),
@@ -576,19 +626,32 @@ fun LofiPlayerDialog(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "${track.mood.label} • ${track.bpm} BPM • ${track.keyLabel}",
+                                                text = "${track.artist} • ${track.mood.label}",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                                                 color = textMuted,
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                         Text(
                                             text = track.formattedDuration,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontSize = if (track.isLive) 9.sp else 10.sp,
+                                                fontWeight = if (track.isLive) FontWeight.Bold else FontWeight.Medium,
                                             ),
-                                            color = if (isCurrent) tAccent else textMuted,
+                                            color = when {
+                                                track.isLive -> Color(0xFFEF4444)
+                                                isCurrent -> tAccent
+                                                else -> textMuted
+                                            },
+                                            modifier = if (track.isLive) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xFFEF4444).copy(alpha = 0.14f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            } else {
+                                                Modifier
+                                            },
                                         )
                                     }
                                 }

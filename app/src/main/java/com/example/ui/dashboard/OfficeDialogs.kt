@@ -230,7 +230,7 @@ fun ManageAccountsDialog(
                                     ) {
                                         Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Edit", fontSize = 11.sp)
+                                        Text("Nama", fontSize = 11.sp)
                                     }
                                     IconButton(
                                         onClick = { onChatSlot(slot) },
@@ -315,7 +315,8 @@ fun SlotEditorDialog(
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Nama Akun") },
+                        label = { Text("Nama Panggilan") },
+                        placeholder = { Text(SlotPrefsRepository.defaultNameFor(slot.id)) },
                         singleLine = true,
                         modifier = Modifier.weight(1.3f).testTag("edit_slot_name"),
                     )
@@ -328,7 +329,37 @@ fun SlotEditorDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                val previewName = name.trim().ifBlank { SlotPrefsRepository.defaultNameFor(slot.id) }
+                    .let { raw ->
+                        val parts = raw.split(Regex("\\s+")).filter { it.isNotBlank() }
+                        if (parts.firstOrNull()?.equals("akun", ignoreCase = true) == true && parts.size >= 2) {
+                            parts[1]
+                        } else {
+                            parts.firstOrNull() ?: raw
+                        }
+                    }
+                Text(
+                    text = "Contoh panggilan saat ngobrol: \"$previewName, udah baca berita hari ini?\"",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IndigoPrimary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    listOf("Raka", "Nadia", "Bima", "Salsa", "Dika", "Clara", "Fajar", "Tania", "Gilang", "Alya").forEach { presetName ->
+                        FilterChip(
+                            selected = name.equals(presetName, ignoreCase = true),
+                            onClick = { name = presetName },
+                            label = { Text(presetName, fontSize = 10.5.sp) },
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 OutlinedTextField(
                     value = url,
@@ -436,7 +467,7 @@ fun SlotEditorDialog(
                             } else {
                                 onOpenNow(
                                     slot.copy(
-                                        name = name.trim().ifBlank { "Akun ${slot.id}" },
+                                        name = name.trim().ifBlank { SlotPrefsRepository.defaultNameFor(slot.id) },
                                         url = safe,
                                         roleLabel = role.trim().ifBlank { "Tim" },
                                         zone = zone,
@@ -458,7 +489,7 @@ fun SlotEditorDialog(
                             } else {
                                 onSave(
                                     slot.copy(
-                                        name = name.trim().ifBlank { "Akun ${slot.id}" },
+                                        name = name.trim().ifBlank { SlotPrefsRepository.defaultNameFor(slot.id) },
                                         url = safe,
                                         roleLabel = role.trim().ifBlank { "Tim" },
                                         zone = zone,

@@ -1097,6 +1097,7 @@ fun DrawScope.drawRealisticCharacter(
     isTalking: Boolean = false,
     isToiletPose: Boolean = false,
     isWashingHands: Boolean = false,
+    isCoffee: Boolean = false,
     facingDx: Float = 0f,
     facingDy: Float = 1f,
     walkBlend: Float = if (isWalking) 1f else 0f,
@@ -1117,16 +1118,18 @@ fun DrawScope.drawRealisticCharacter(
     val liftWaveA = kotlin.math.max(0f, cos(walkPhase.toDouble()).toFloat())
     val liftWaveB = kotlin.math.max(0f, -cos(walkPhase.toDouble()).toFloat())
     val idleBreath = sin((timeSec * 2.1f + slotId * 0.9f).toDouble()).toFloat()
-    val talkWave = if (isTalking) sin((timeSec * 7.8f + slotId * 1.3f).toDouble()).toFloat() else 0f
+    val idleShift = sin((timeSec * 0.95f + slotId * 1.7f).toDouble()).toFloat() * (1f - wb)
+    val talkWave = if (isTalking) sin((timeSec * 7.2f + slotId * 1.3f).toDouble()).toFloat() else 0f
+    val talkWaveAlt = if (isTalking) cos((timeSec * 4.4f + slotId * 0.8f).toDouble()).toFloat() else 0f
     val bob = when {
         isToiletPose -> 0f
         wb > 0.02f -> kotlin.math.abs(strideWave) * 0.028f * wb + idleBreath * 0.004f * (1f - wb)
-        isTalking -> kotlin.math.abs(talkWave) * 0.012f
-        else -> idleBreath * 0.007f
+        isTalking -> kotlin.math.abs(talkWave) * 0.011f + idleBreath * 0.005f
+        else -> idleBreath * 0.008f
     }
-    // Natural forward lean proportional to walking speed + slight hip sway
-    val forwardLean = 0.042f * wb
-    val lateralSway = strideWave * 0.014f * wb
+    // Natural forward lean proportional to walking speed + slight hip/weight sway even when standing
+    val forwardLean = 0.044f * wb + if (isTalking) 0.012f else 0f
+    val lateralSway = strideWave * 0.016f * wb + idleShift * 0.011f
     val upperX = x + fwdX * forwardLean + sideX * lateralSway
     val upperY = y + fwdY * forwardLean + sideY * lateralSway
 
@@ -1160,8 +1163,11 @@ fun DrawScope.drawRealisticCharacter(
         )
     }
 
-    // Refined anatomical heights with gentle torso lean while walking
+    // Refined anatomical heights with gentle torso lean while walking & subtle idle head nod/glance
     val sitDrop = if (isToiletPose) 0.17f else 0f
+    val headGlance = if (!isWalking && !isToiletPose && !isTalking) {
+        sin((timeSec * 0.72f + slotId * 2.1f).toDouble()).toFloat() * 0.018f
+    } else 0f
     val pelvis = cam.project(x + sideX * lateralSway * 0.8f, y + sideY * lateralSway * 0.8f, z + 0.46f - sitDrop + bob)
     val waist = cam.project(x + fwdX * forwardLean * 0.45f + sideX * lateralSway, y + fwdY * forwardLean * 0.45f + sideY * lateralSway, z + 0.54f - sitDrop * 0.92f + bob)
     val chest = cam.project(upperX, upperY, z + 0.72f - sitDrop * 0.85f + bob)
@@ -1169,9 +1175,9 @@ fun DrawScope.drawRealisticCharacter(
     val shoulder = cam.project(upperX, upperY, shoulderY)
     val neck = cam.project(upperX + fwdX * forwardLean * 0.22f, upperY + fwdY * forwardLean * 0.22f, z + 0.84f - sitDrop * 0.80f + bob)
     val headCenter = cam.project(
-        upperX + fwdX * forwardLean * 0.35f,
-        upperY + fwdY * forwardLean * 0.35f,
-        z + 0.93f - sitDrop * 0.78f + bob + if (isTalking) talkWave * 0.006f else 0f,
+        upperX + fwdX * forwardLean * 0.35f + sideX * headGlance,
+        upperY + fwdY * forwardLean * 0.35f + sideY * headGlance,
+        z + 0.93f - sitDrop * 0.78f + bob + if (isTalking) talkWave * 0.008f else 0f,
     )
 
     val legStroke = (cam.unit * 0.068f).coerceAtLeast(1.8f)
@@ -1196,8 +1202,8 @@ fun DrawScope.drawRealisticCharacter(
     val shirtLit = shirtColor.mixWith(Color.White, 0.18f).applyMood(cCam)
     val hair = hairColor.applyMood(cCam)
 
-    // True 3D hip & shoulder offsets aligned with character facing + gentle twist during walk
-    val twist = strideWave * 0.018f * wb
+    // True 3D hip & shoulder offsets aligned with character facing + natural counter-twist during walk
+    val twist = strideWave * 0.022f * wb + talkWaveAlt * 0.008f
     val backShoulderWorldX = upperX - sideX * 0.092f - fwdX * twist
     val backShoulderWorldY = upperY - sideY * 0.092f - fwdY * twist
     val frontShoulderWorldX = upperX + sideX * 0.092f + fwdX * twist
@@ -1213,8 +1219,9 @@ fun DrawScope.drawRealisticCharacter(
             backHand = cam.project(x + fwdX * 0.20f + washRub, y + fwdY * 0.20f, z + 0.50f)
         }
         isTalking -> {
-            backElbow = Offset(backShoulder.x - shoulderHalfW * 0.35f, chest.y + cam.unit * 0.06f)
-            backHand = Offset(backElbow.x + lookSign * cam.unit * 0.09f, chest.y - talkWave * cam.unit * 0.06f)
+            val gestB = talkWaveAlt * 0.06f
+            backElbow = cam.project(backShoulderWorldX + fwdX * 0.05f, backShoulderWorldY + fwdY * 0.05f, z + 0.59f + bob)
+            backHand = cam.project(backShoulderWorldX + fwdX * (0.14f + gestB), backShoulderWorldY + fwdY * (0.14f + gestB), z + 0.57f + bob + talkWave * 0.04f)
         }
         isToiletPose -> {
             backElbow = Offset(backShoulder.x - shoulderHalfW * 0.22f, chest.y + cam.unit * 0.07f)
@@ -1222,36 +1229,37 @@ fun DrawScope.drawRealisticCharacter(
         }
         else -> {
             // Back arm swings OPPOSITE the back leg (+strideWave along fwd vector!)
-            val armSwingB = strideWave * 0.125f * wb
-            val armLiftB = kotlin.math.abs(armSwingB) * 0.28f
+            val armSwingB = strideWave * 0.135f * wb + (1f - wb) * idleShift * 0.012f
+            val armLiftB = kotlin.math.abs(armSwingB) * 0.30f
             backElbow = cam.project(
-                backShoulderWorldX - sideX * 0.015f + fwdX * armSwingB * 0.48f,
-                backShoulderWorldY - sideY * 0.015f + fwdY * armSwingB * 0.48f,
+                backShoulderWorldX - sideX * 0.018f + fwdX * armSwingB * 0.48f,
+                backShoulderWorldY - sideY * 0.018f + fwdY * armSwingB * 0.48f,
                 z + 0.58f + bob + armLiftB * 0.35f,
             )
             backHand = cam.project(
-                backShoulderWorldX - sideX * 0.010f + fwdX * (armSwingB + 0.03f * wb),
-                backShoulderWorldY - sideY * 0.010f + fwdY * (armSwingB + 0.03f * wb),
+                backShoulderWorldX - sideX * 0.012f + fwdX * (armSwingB + 0.035f * wb),
+                backShoulderWorldY - sideY * 0.012f + fwdY * (armSwingB + 0.035f * wb),
                 z + 0.43f + bob + armLiftB,
             )
         }
     }
     drawLine(shirtShade, backShoulder, backElbow, strokeWidth = armStroke, cap = StrokeCap.Round)
+    drawCircle(shirtShade, radius = armStroke * 0.45f, center = backElbow)
     drawLine(shirtShade, backElbow, backHand, strokeWidth = armStroke * 0.88f, cap = StrokeCap.Round)
     drawLine(shirt, backShoulder, backElbow, strokeWidth = armStroke * 0.40f, cap = StrokeCap.Round)
     drawCircle(skinShade, radius = armStroke * 0.48f, center = backHand)
 
-    // True 3D articulated legs with natural knee bend during lift phase & directional shoe orientation
-    val strideA = strideWave * 0.145f * wb
-    val liftA = liftWaveA * 0.062f * wb
-    val strideB = -strideWave * 0.145f * wb
-    val liftB = liftWaveB * 0.062f * wb
+    // True 3D articulated legs with smooth knee joint caps & directional shoe orientation
+    val strideA = strideWave * 0.15f * wb
+    val liftA = liftWaveA * 0.068f * wb
+    val strideB = -strideWave * 0.15f * wb
+    val liftB = liftWaveB * 0.068f * wb
 
     val backHip = cam.project(x - sideX * 0.052f, y - sideY * 0.052f, z + 0.46f - sitDrop + bob)
     val backKnee = if (isToiletPose) {
         cam.project(x - sideX * 0.052f + fwdX * 0.15f, y - sideY * 0.052f + fwdY * 0.15f, z + 0.27f)
     } else {
-        val kneeFwdB = strideB * 0.52f + liftWaveB * 0.075f * wb
+        val kneeFwdB = strideB * 0.54f + liftWaveB * 0.082f * wb
         cam.project(x - sideX * 0.052f + fwdX * kneeFwdB, y - sideY * 0.052f + fwdY * kneeFwdB, z + 0.245f + liftB * 0.65f)
     }
     val backFoot = if (isToiletPose) {
@@ -1267,6 +1275,7 @@ fun DrawScope.drawRealisticCharacter(
     val pantsBackHi = pantsBack.mixWith(Color.White, 0.10f)
     drawLine(pantsBack, backHip, backKnee, strokeWidth = legStroke, cap = StrokeCap.Round)
     drawLine(pantsBackHi, backHip, backKnee, strokeWidth = legStroke * 0.40f, cap = StrokeCap.Round)
+    drawCircle(pantsBack, radius = legStroke * 0.45f, center = backKnee)
     drawLine(pantsBack, backKnee, backFoot, strokeWidth = legStroke * 0.88f, cap = StrokeCap.Round)
     drawLine(shoeColor, backFoot, backToe, strokeWidth = legStroke * 0.72f, cap = StrokeCap.Round)
 
@@ -1274,7 +1283,7 @@ fun DrawScope.drawRealisticCharacter(
     val frontKnee = if (isToiletPose) {
         cam.project(x + sideX * 0.052f + fwdX * 0.15f, y + sideY * 0.052f + fwdY * 0.15f, z + 0.27f)
     } else {
-        val kneeFwdA = strideA * 0.52f + liftWaveA * 0.075f * wb
+        val kneeFwdA = strideA * 0.54f + liftWaveA * 0.082f * wb
         cam.project(x + sideX * 0.052f + fwdX * kneeFwdA, y + sideY * 0.052f + fwdY * kneeFwdA, z + 0.245f + liftA * 0.65f)
     }
     val frontFoot = if (isToiletPose) {
@@ -1290,6 +1299,7 @@ fun DrawScope.drawRealisticCharacter(
     val pantsFrontHi = pantsFront.mixWith(Color.White, 0.16f)
     drawLine(pantsFront, frontHip, frontKnee, strokeWidth = legStroke, cap = StrokeCap.Round)
     drawLine(pantsFrontHi, frontHip, frontKnee, strokeWidth = legStroke * 0.42f, cap = StrokeCap.Round)
+    drawCircle(pantsFront, radius = legStroke * 0.45f, center = frontKnee)
     drawLine(pantsFront, frontKnee, frontFoot, strokeWidth = legStroke * 0.88f, cap = StrokeCap.Round)
     drawLine(pantsFrontHi, frontKnee, frontFoot, strokeWidth = legStroke * 0.36f, cap = StrokeCap.Round)
     drawLine(shoeColor, frontFoot, frontToe, strokeWidth = legStroke * 0.74f, cap = StrokeCap.Round)
@@ -1323,7 +1333,7 @@ fun DrawScope.drawRealisticCharacter(
     }
     drawPath(collarPath, color = Color.White.copy(alpha = 0.82f * alpha))
 
-    // Front swinging / gesturing / handwashing arm + hand
+    // Front swinging / gesturing / sipping coffee / handwashing arm + hand
     val frontShoulder = cam.project(frontShoulderWorldX, frontShoulderWorldY, shoulderY - 0.01f)
     val frontElbow: Offset
     val frontHand: Offset
@@ -1333,9 +1343,15 @@ fun DrawScope.drawRealisticCharacter(
             frontElbow = Offset(frontShoulder.x + lookSign * cam.unit * 0.08f, chest.y + cam.unit * 0.09f)
             frontHand = cam.project(x + fwdX * 0.22f - washRub, y + fwdY * 0.22f, z + 0.50f)
         }
+        isCoffee && wb < 0.2f -> {
+            val sipWave = (sin((timeSec * 1.4f + slotId).toDouble()).toFloat() * 0.5f + 0.5f) * 0.09f
+            frontElbow = cam.project(frontShoulderWorldX + fwdX * 0.07f, frontShoulderWorldY + fwdY * 0.07f, z + 0.57f + bob)
+            frontHand = cam.project(frontShoulderWorldX + fwdX * 0.16f - sideX * 0.04f, frontShoulderWorldY + fwdY * 0.16f - sideY * 0.04f, z + 0.61f + bob + sipWave)
+        }
         isTalking -> {
-            frontElbow = Offset(frontShoulder.x + lookSign * cam.unit * 0.08f, chest.y + cam.unit * 0.07f)
-            frontHand = Offset(frontElbow.x + lookSign * cam.unit * 0.14f, chest.y - cam.unit * 0.03f + talkWave * cam.unit * 0.08f)
+            val gestA = sin((timeSec * 5.2f + slotId * 1.9f).toDouble()).toFloat() * 0.07f
+            frontElbow = cam.project(frontShoulderWorldX + fwdX * 0.07f, frontShoulderWorldY + fwdY * 0.07f, z + 0.59f + bob)
+            frontHand = cam.project(frontShoulderWorldX + fwdX * 0.18f - sideX * 0.03f, frontShoulderWorldY + fwdY * 0.18f - sideY * 0.03f, z + 0.62f + bob + gestA)
         }
         isToiletPose -> {
             frontElbow = Offset(frontShoulder.x + shoulderHalfW * 0.18f, chest.y + cam.unit * 0.08f)
@@ -1343,22 +1359,23 @@ fun DrawScope.drawRealisticCharacter(
         }
         else -> {
             // Front arm swings OPPOSITE the front leg (-strideWave along fwd vector!)
-            val armSwingA = -strideWave * 0.125f * wb
-            val armLiftA = kotlin.math.abs(armSwingA) * 0.28f
+            val armSwingA = -strideWave * 0.135f * wb - (1f - wb) * idleShift * 0.012f
+            val armLiftA = kotlin.math.abs(armSwingA) * 0.30f
             frontElbow = cam.project(
-                frontShoulderWorldX + sideX * 0.015f + fwdX * armSwingA * 0.48f,
-                frontShoulderWorldY + sideY * 0.015f + fwdY * armSwingA * 0.48f,
+                frontShoulderWorldX + sideX * 0.018f + fwdX * armSwingA * 0.48f,
+                frontShoulderWorldY + sideY * 0.018f + fwdY * armSwingA * 0.48f,
                 z + 0.58f + bob + armLiftA * 0.35f,
             )
             frontHand = cam.project(
-                frontShoulderWorldX + sideX * 0.010f + fwdX * (armSwingA + 0.03f * wb),
-                frontShoulderWorldY + sideY * 0.010f + fwdY * (armSwingA + 0.03f * wb),
+                frontShoulderWorldX + sideX * 0.012f + fwdX * (armSwingA + 0.035f * wb),
+                frontShoulderWorldY + sideY * 0.012f + fwdY * (armSwingA + 0.035f * wb),
                 z + 0.43f + bob + armLiftA,
             )
         }
     }
     drawLine(shirt, frontShoulder, frontElbow, strokeWidth = armStroke, cap = StrokeCap.Round)
     drawLine(shirtLit, frontShoulder, frontElbow, strokeWidth = armStroke * 0.42f, cap = StrokeCap.Round)
+    drawCircle(shirt, radius = armStroke * 0.45f, center = frontElbow)
     drawLine(shirt, frontElbow, frontHand, strokeWidth = armStroke * 0.88f, cap = StrokeCap.Round)
     drawLine(shirtLit, frontElbow, frontHand, strokeWidth = armStroke * 0.40f, cap = StrokeCap.Round)
     drawCircle(
@@ -1370,6 +1387,28 @@ fun DrawScope.drawRealisticCharacter(
         radius = armStroke * 0.48f,
         center = frontHand,
     )
+
+    // Warm takeaway coffee cup + tiny steam when chilling at Kopi Museng!
+    if (isCoffee && wb < 0.2f) {
+        val cupW = (cam.unit * 0.075f).coerceAtLeast(2.6f)
+        val cupH = cupW * 1.32f
+        drawRect(
+            color = Color(0xFFFFFBEB).copy(alpha = alpha),
+            topLeft = Offset(frontHand.x - cupW * 0.5f, frontHand.y - cupH * 0.72f),
+            size = Size(cupW, cupH),
+        )
+        drawRect(
+            color = Color(0xFF92400E).copy(alpha = alpha),
+            topLeft = Offset(frontHand.x - cupW * 0.52f, frontHand.y - cupH * 0.40f),
+            size = Size(cupW * 1.04f, cupH * 0.32f),
+        )
+        val steamPhase = (timeSec * 1.5f + slotId * 0.4f) % 1f
+        drawCircle(
+            color = Color.White.copy(alpha = (1f - steamPhase) * 0.48f * alpha),
+            radius = (cupW * 0.32f).coerceAtLeast(1.2f),
+            center = Offset(frontHand.x + sin((timeSec * 4f).toDouble()).toFloat() * 1.5f, frontHand.y - cupH * 0.9f - steamPhase * cupH * 0.9f),
+        )
+    }
 
     // Sparkling water droplets while washing hands!
     if (isWashingHands) {
@@ -1404,19 +1443,21 @@ fun DrawScope.drawRealisticCharacter(
         size = Size(headRx * 2f, headRy * 2f),
     )
 
-    // Subtle directional eyes & lively mouth when talking
+    // Subtle directional eyes with natural blinking & lively mouth when talking
     val gazeShiftX = lookSign * headRx * 0.26f
     val eyeR = (headRx * 0.13f).coerceAtLeast(0.8f)
-    drawCircle(
-        color = Color(0xFF0F172A).copy(alpha = 0.78f * alpha),
-        radius = eyeR,
-        center = Offset(headCenter.x + gazeShiftX - headRx * 0.22f, headCenter.y - headRy * 0.04f),
-    )
-    drawCircle(
-        color = Color(0xFF0F172A).copy(alpha = 0.78f * alpha),
-        radius = eyeR,
-        center = Offset(headCenter.x + gazeShiftX + headRx * 0.22f, headCenter.y - headRy * 0.04f),
-    )
+    val blinkCycle = (timeSec + slotId * 1.13f) % 3.9f
+    val isBlinking = blinkCycle > 3.74f
+    val eyeCol = Color(0xFF0F172A).copy(alpha = 0.78f * alpha)
+    val lEyePos = Offset(headCenter.x + gazeShiftX - headRx * 0.22f, headCenter.y - headRy * 0.04f)
+    val rEyePos = Offset(headCenter.x + gazeShiftX + headRx * 0.22f, headCenter.y - headRy * 0.04f)
+    if (isBlinking) {
+        drawLine(eyeCol, Offset(lEyePos.x - eyeR, lEyePos.y), Offset(lEyePos.x + eyeR, lEyePos.y), strokeWidth = 1.0f, cap = StrokeCap.Round)
+        drawLine(eyeCol, Offset(rEyePos.x - eyeR, rEyePos.y), Offset(rEyePos.x + eyeR, rEyePos.y), strokeWidth = 1.0f, cap = StrokeCap.Round)
+    } else {
+        drawCircle(color = eyeCol, radius = eyeR, center = lEyePos)
+        drawCircle(color = eyeCol, radius = eyeR, center = rEyePos)
+    }
     if (isTalking) {
         val mouthOpen = (kotlin.math.abs(talkWave) * 0.55f + 0.35f) * headRy * 0.26f
         drawOval(

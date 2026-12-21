@@ -639,7 +639,7 @@ fun OfficeHudScreen(
                         if (state.headlines.isEmpty()) {
                             Text(
                                 text = if (state.isRefreshingNews) {
-                                    "Mengambil berita terbaru 24 jam terakhir dari ANTARA, CNN ID, TEMPO & CNBC..."
+                                    "Mengambil berita terbaru dari Google News ID, ANTARA, DETIK & CNN ID..."
                                 } else {
                                     "Belum ada berita tersimpan. Ketuk ikon segarkan untuk memuat berita terbaru."
                                 },

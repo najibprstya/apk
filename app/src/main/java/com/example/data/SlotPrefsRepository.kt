@@ -32,17 +32,39 @@ object SlotPrefsRepository {
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
+    fun defaultNameFor(id: Int): String = when (id) {
+        1 -> "Raka"
+        2 -> "Nadia"
+        3 -> "Bima"
+        4 -> "Salsa"
+        5 -> "Dika"
+        6 -> "Clara"
+        7 -> "Fajar"
+        8 -> "Tania"
+        9 -> "Gilang"
+        else -> "Alya"
+    }
+
+    private fun resolveDisplayName(raw: String?, id: Int): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return defaultNameFor(id)
+        if (trimmed.equals("Akun $id", ignoreCase = true) || trimmed.equals("Akun", ignoreCase = true)) {
+            return defaultNameFor(id)
+        }
+        return trimmed
+    }
+
     private fun defaultSlot(id: Int): AccountSlot = when (id) {
-        1 -> AccountSlot(1, "Akun 1", "https://muse.ai", OfficeZone.COMMAND, true, 0xFF2563EB, 0xFF1E293B, 0xFFF1C27D, "Lead")
-        2 -> AccountSlot(2, "Akun 2", "https://muse.ai", OfficeZone.COMMAND, true, 0xFF4F46E5, 0xFF3E2723, 0xFFE0AC69, "Ops")
-        3 -> AccountSlot(3, "Akun 3", "https://muse.ai", OfficeZone.KERJA, false, 0xFF14B8A6, 0xFF111827, 0xFFF1C27D, "Dev")
-        4 -> AccountSlot(4, "Akun 4", "https://muse.ai", OfficeZone.KERJA, false, 0xFF0EA5E9, 0xFF4A2511, 0xFFC68642, "Admin")
-        5 -> AccountSlot(5, "Akun 5", "https://muse.ai", OfficeZone.LOBBY, true, 0xFFEC4899, 0xFF2B1B17, 0xFFF1C27D, "Sosmed")
-        6 -> AccountSlot(6, "Akun 6", "https://muse.ai", OfficeZone.KAFE, false, 0xFFD97706, 0xFF1F2937, 0xFFE0AC69, "Konten")
-        7 -> AccountSlot(7, "Akun 7", "https://muse.ai", OfficeZone.SERVER, false, 0xFF334155, 0xFF0F172A, 0xFFD29B6C, "Infra")
-        8 -> AccountSlot(8, "Akun 8", "https://muse.ai", OfficeZone.MUSIK, false, 0xFFEA580C, 0xFF292524, 0xFFF1C27D, "Audio")
-        9 -> AccountSlot(9, "Akun 9", "https://muse.ai", OfficeZone.GAME, false, 0xFF8B5CF6, 0xFF1E1B4B, 0xFFE0AC69, "Stream")
-        else -> AccountSlot(10, "Akun 10", "https://muse.ai", OfficeZone.KOLAM, false, 0xFF06B6D4, 0xFF374151, 0xFFC68642, "Santai")
+        1 -> AccountSlot(1, defaultNameFor(1), "https://muse.ai", OfficeZone.COMMAND, true, 0xFF2563EB, 0xFF1E293B, 0xFFF1C27D, "Lead")
+        2 -> AccountSlot(2, defaultNameFor(2), "https://muse.ai", OfficeZone.COMMAND, true, 0xFF4F46E5, 0xFF3E2723, 0xFFE0AC69, "Ops")
+        3 -> AccountSlot(3, defaultNameFor(3), "https://muse.ai", OfficeZone.KERJA, false, 0xFF14B8A6, 0xFF111827, 0xFFF1C27D, "Dev")
+        4 -> AccountSlot(4, defaultNameFor(4), "https://muse.ai", OfficeZone.KERJA, false, 0xFF0EA5E9, 0xFF4A2511, 0xFFC68642, "Admin")
+        5 -> AccountSlot(5, defaultNameFor(5), "https://muse.ai", OfficeZone.LOBBY, true, 0xFFEC4899, 0xFF2B1B17, 0xFFF1C27D, "Sosmed")
+        6 -> AccountSlot(6, defaultNameFor(6), "https://muse.ai", OfficeZone.KAFE, false, 0xFFD97706, 0xFF1F2937, 0xFFE0AC69, "Konten")
+        7 -> AccountSlot(7, defaultNameFor(7), "https://muse.ai", OfficeZone.SERVER, false, 0xFF334155, 0xFF0F172A, 0xFFD29B6C, "Infra")
+        8 -> AccountSlot(8, defaultNameFor(8), "https://muse.ai", OfficeZone.MUSIK, false, 0xFFEA580C, 0xFF292524, 0xFFF1C27D, "Audio")
+        9 -> AccountSlot(9, defaultNameFor(9), "https://muse.ai", OfficeZone.GAME, false, 0xFF8B5CF6, 0xFF1E1B4B, 0xFFE0AC69, "Stream")
+        else -> AccountSlot(10, defaultNameFor(10), "https://muse.ai", OfficeZone.KOLAM, false, 0xFF06B6D4, 0xFF374151, 0xFFC68642, "Santai")
     }
 
     fun loadAll(context: Context): List<AccountSlot> {
@@ -75,7 +97,7 @@ object SlotPrefsRepository {
             }
             AccountSlot(
                 id = id,
-                name = sp.getString("name_$id", def.name)?.takeIf { it.isNotBlank() } ?: def.name,
+                name = resolveDisplayName(sp.getString("name_$id", def.name), id),
                 url = sanitizeUrl(sp.getString("url_$id", def.url) ?: def.url) ?: def.url,
                 zone = OfficeZone.fromId(sp.getString("zone_$id", def.zone.id)),
                 isFavorite = sp.getBoolean("fav_$id", def.isFavorite),
@@ -95,15 +117,13 @@ object SlotPrefsRepository {
         return sanitizeUrl(raw) ?: def.url
     }
 
-    fun nameForSlot(context: Context, slot: Int): String {
-        val def = defaultSlot(slot)
-        return prefs(context).getString("name_$slot", def.name)?.takeIf { it.isNotBlank() } ?: def.name
-    }
+    fun nameForSlot(context: Context, slot: Int): String =
+        resolveDisplayName(prefs(context).getString("name_$slot", defaultNameFor(slot)), slot)
 
     fun saveSlot(context: Context, slot: AccountSlot) {
         val safeUrl = sanitizeUrl(slot.url) ?: defaultSlot(slot.id).url
         prefs(context).edit {
-            putString("name_${slot.id}", slot.name.trim().ifBlank { "Akun ${slot.id}" })
+            putString("name_${slot.id}", slot.name.trim().ifBlank { defaultNameFor(slot.id) })
             putString("url_${slot.id}", safeUrl)
             putString("zone_${slot.id}", slot.zone.id)
             putBoolean("fav_${slot.id}", slot.isFavorite)
