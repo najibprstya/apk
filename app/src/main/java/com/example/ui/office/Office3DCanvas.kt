@@ -20,11 +20,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.R
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -97,6 +100,11 @@ fun Office3DCanvas(
         label = "cameraYaw",
     )
     val yawRad = Math.toRadians(animatedYawDeg.toDouble()).toFloat()
+    val usePhotoMode = abs(sin(yawRad.toDouble())) < 0.06
+
+    // Load pixel-aligned photorealistic 3D Day & Night architectural renders once
+    val dayOfficeBitmap = ImageBitmap.imageResource(id = R.drawable.img_office_3d_day)
+    val nightOfficeBitmap = ImageBitmap.imageResource(id = R.drawable.img_office_3d_night)
 
     // Smooth 2-floor cutaway opacity transitions
     val floor1Alpha by animateFloatAsState(
@@ -148,10 +156,44 @@ fun Office3DCanvas(
         )
     }
 
+    fun clampActivePan(pan: Offset, zoom: Float, size: IntSize, yaw: Float): Offset =
+        if (abs(sin(yaw.toDouble())) < 0.06) {
+            clampPhotoPan(pan, zoom, size, dayOfficeBitmap.width, dayOfficeBitmap.height)
+        } else {
+            clampPanToWorld(pan, zoom, size, yaw)
+        }
+
     // Handle discrete camera commands from zone sidebar, floor switcher, activity buttons, zoom +/-, compass reset
     LaunchedEffect(state.cameraCommand?.seq, viewport) {
         val cmd = state.cameraCommand ?: return@LaunchedEffect
         if (viewport.width == 0 || viewport.height == 0) return@LaunchedEffect
+        if (usePhotoMode) {
+            when {
+                cmd.zoomDelta != 0f -> {
+                    val z = (userZoom + cmd.zoomDelta).coerceIn(0.95f, 3.0f)
+                    targetZoom = z
+                    targetPan = clampPhotoPan(userPan, z, viewport, dayOfficeBitmap.width, dayOfficeBitmap.height)
+                    animatingCamera = true
+                }
+                cmd.reset || (cmd.centerX == 0f && cmd.centerY == 0f) -> {
+                    val z = if (cmd.reset) 1.0f else cmd.zoom.coerceIn(0.95f, 3.0f)
+                    targetZoom = z
+                    targetPan = Offset.Zero
+                    animatingCamera = true
+                }
+                else -> {
+                    val (fu, fv, fz) = photoFocusFor(state.selectedZone)
+                    val z = fz.coerceIn(1.0f, 3.0f)
+                    val baseRect = computePhotoDrawRect(viewport, dayOfficeBitmap.width, dayOfficeBitmap.height, z, Offset.Zero)
+                    val targetPt = baseRect.uvToScreen(fu, fv)
+                    val desiredPan = Offset(viewport.width * 0.5f - targetPt.x, viewport.height * 0.5f - targetPt.y)
+                    targetZoom = z
+                    targetPan = clampPhotoPan(desiredPan, z, viewport, dayOfficeBitmap.width, dayOfficeBitmap.height)
+                    animatingCamera = true
+                }
+            }
+            return@LaunchedEffect
+        }
         val baseUnit = baseUnitFor(viewport)
         when {
             cmd.zoomDelta != 0f -> {
@@ -188,6 +230,7 @@ fun Office3DCanvas(
     }
 
     val walkers = remember { mutableMapOf<Int, WalkerState>() }
+    val photoWalkers = remember { mutableMapOf<Int, PhotoWalkerState>() }
     val latestSlots = state.slots
     remember(latestSlots) {
         latestSlots.forEach { slot ->
@@ -281,16 +324,16 @@ fun Office3DCanvas(
                         userPan.y + (targetPan.y - userPan.y) * lerpT,
                     )
                     userZoom = nextZoom
-                    userPan = clampPanToWorld(nextPan, nextZoom, viewport, yawRad)
+                    userPan = clampActivePan(nextPan, nextZoom, viewport, yawRad)
                     if (hypot(targetPan.x - userPan.x, targetPan.y - userPan.y) < 1f &&
                         abs(targetZoom - userZoom) < 0.005f
                     ) {
                         userZoom = targetZoom
-                        userPan = clampPanToWorld(targetPan, targetZoom, viewport, yawRad)
+                        userPan = clampActivePan(targetPan, targetZoom, viewport, yawRad)
                         animatingCamera = false
                     }
                 } else if (viewport.width > 0 && viewport.height > 0) {
-                    userPan = clampPanToWorld(userPan, userZoom, viewport, yawRad)
+                    userPan = clampActivePan(userPan, userZoom, viewport, yawRad)
                 }
 
                 fun turnToward(w: WalkerState, dirX: Float, dirY: Float, dt: Float, rate: Float = 7.2f) {
@@ -626,21 +669,45 @@ fun Office3DCanvas(
                     }
                 }
 
+                // Advance photorealistic 3D corridor walkers smoothly along obstacle-free aisles
+                stepPhotoWalkers(
+                    walkers = photoWalkers,
+                    slots = latestState.slots,
+                    isSlotSleeping = { latestState.isSlotSleeping(it) },
+                    activities = latestState.characterActivities,
+                    activeBubbleIds = latestState.activeBubbles.keys,
+                    timeSec = timeSec,
+                    dt = dt,
+                )
+
                 // Report live positions every ~550ms for strict proximity-based conversations
                 if (ns - lastPresenceReportNs >= 550_000_000L || lastPresenceReportNs == 0L) {
                     lastPresenceReportNs = ns
                     val snapshot = mutableMapOf<Int, CharacterPresence>()
+                    val inPhotoMode = abs(sin(yawRad.toDouble())) < 0.06
                     latestState.slots.forEach { slot ->
-                        val w = walkers[slot.id] ?: return@forEach
                         val act = latestState.characterActivities[slot.id] ?: CharacterActivity.WALKING
-                        snapshot[slot.id] = CharacterPresence(
-                            slotId = slot.id,
-                            x = w.x,
-                            y = w.y,
-                            zone = OfficeDialogueBank.inferZoneFromPosition(w.x, w.y),
-                            activity = act,
-                            isToiletPose = w.isToiletPose,
-                        )
+                        if (inPhotoMode) {
+                            val pw = photoWalkers[slot.id] ?: return@forEach
+                            snapshot[slot.id] = CharacterPresence(
+                                slotId = slot.id,
+                                x = pw.u * 24f,
+                                y = pw.v * 18.4f,
+                                zone = slot.zone,
+                                activity = act,
+                                isToiletPose = false,
+                            )
+                        } else {
+                            val w = walkers[slot.id] ?: return@forEach
+                            snapshot[slot.id] = CharacterPresence(
+                                slotId = slot.id,
+                                x = w.x,
+                                y = w.y,
+                                zone = OfficeDialogueBank.inferZoneFromPosition(w.x, w.y),
+                                activity = act,
+                                isToiletPose = w.isToiletPose,
+                            )
+                        }
                     }
                     latestOnPresenceUpdate(snapshot)
                 }
@@ -697,8 +764,76 @@ fun Office3DCanvas(
         )
     }
 
+    fun buildPhotoPlacements(rect: PhotoDrawRect): List<PhotoCharPlacement> {
+        return state.slots.mapIndexed { idx, slot ->
+            val sleeping = state.isSlotSleeping(slot.id)
+            val act = state.characterActivities[slot.id] ?: CharacterActivity.WALKING
+            val pw = photoWalkers[slot.id]
+            val isSwimmingNow = !sleeping && act == CharacterActivity.SWIMMING
+            val isSleepingNow = sleeping || act == CharacterActivity.NAPPING
+
+            val (u, v) = when {
+                isSleepingNow -> photoSleepBedFor(slot.id).pillowUv
+                pw != null -> pw.u to pw.v
+                else -> {
+                    val zNodes = PhotoNavGraph.zoneNodes(slot.zone)
+                    PhotoNavGraph.coordsOf(zNodes[idx % zNodes.size])
+                }
+            }
+            val pt = rect.uvToScreen(u, v)
+            val depthScale = 0.78f + v * 0.34f
+            val charUnit = rect.height * 0.084f * depthScale
+
+            val (isoFaceDx, isoFaceDy) = if (pw != null) {
+                screenDirToIsoFacing(pw.facingScreenU, pw.facingScreenV)
+            } else {
+                0f to 1f
+            }
+            val isWalkingNow = !isSleepingNow && !isSwimmingNow && (pw?.isWalking == true)
+            val hasBubble = state.activeBubbles.containsKey(slot.id)
+            val isTalkingNow = !isSleepingNow && !isSwimmingNow && ((pw?.isTalking == true) || (hasBubble && !isWalkingNow))
+            val headAnchor = Offset(
+                x = pt.x,
+                y = pt.y - charUnit * (if (isSleepingNow) 0.24f else if (isSwimmingNow) 0.42f else 1.04f),
+            )
+            PhotoCharPlacement(
+                slot = slot,
+                u = u,
+                v = v,
+                screenX = pt.x,
+                screenY = pt.y,
+                charUnit = charUnit,
+                headAnchor = headAnchor,
+                walkPhase = pw?.walkPhase ?: 0f,
+                isWalking = isWalkingNow,
+                isSleeping = isSleepingNow,
+                isSwimming = isSwimmingNow,
+                isTalking = isTalkingNow,
+                isCoffee = !isSleepingNow && act == CharacterActivity.COFFEE,
+                facingDx = isoFaceDx,
+                facingDy = isoFaceDy,
+                walkBlend = if (isWalkingNow) (pw?.walkBlend ?: 0f) else 0f,
+            )
+        }
+    }
+
     fun findHitSlot(tapPos: Offset): AccountSlot? {
         if (viewport.width == 0 || viewport.height == 0) return null
+        if (usePhotoMode) {
+            val rect = computePhotoDrawRect(viewport, dayOfficeBitmap.width, dayOfficeBitmap.height, userZoom, userPan)
+            val placements = buildPhotoPlacements(rect)
+            var best: AccountSlot? = null
+            var bestDist = (rect.height * 0.085f).coerceIn(36f, 84f)
+            for (p in placements) {
+                val centerY = p.screenY - p.charUnit * 0.45f
+                val d = hypot(tapPos.x - p.screenX, tapPos.y - centerY)
+                if (d < bestDist) {
+                    bestDist = d
+                    best = p.slot
+                }
+            }
+            return best
+        }
         val cam = computeCamera(viewport)
         val hitRadius = (cam.unit * 1.02f).coerceIn(34f, 72f)
         var best: AccountSlot? = null
@@ -732,15 +867,17 @@ fun Office3DCanvas(
             .graphicsLayer { }
             .background(bgFallback)
             .onSizeChanged { viewport = it }
-            .pointerInput(Unit) {
+            .pointerInput(usePhotoMode) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     animatingCamera = false
-                    val nextZoom = (userZoom * zoom).coerceIn(0.78f, 2.75f)
+                    val minZ = if (usePhotoMode) 0.95f else 0.78f
+                    val maxZ = if (usePhotoMode) 3.0f else 2.75f
+                    val nextZoom = (userZoom * zoom).coerceIn(minZ, maxZ)
                     userZoom = nextZoom
-                    userPan = clampPanToWorld(userPan + pan, nextZoom, size, yawRad)
+                    userPan = clampActivePan(userPan + pan, nextZoom, size, yawRad)
                 }
             }
-            .pointerInput(state.slots, state.selectedFloor, userZoom, userPan, animatedYawDeg) {
+            .pointerInput(state.slots, state.selectedFloor, userZoom, userPan, animatedYawDeg, usePhotoMode) {
                 detectTapGestures(
                     onTap = { offset ->
                         val hit = findHitSlot(offset)
@@ -760,6 +897,86 @@ fun Office3DCanvas(
     ) {
         if (viewport.width == 0 || viewport.height == 0) return@Canvas
         val stormFlash = stormLightningFlash(weather, timeSec)
+        val slotMap = state.slots.associateBy { it.id }
+        val activeBubbleSlotIds = state.activeBubbles.keys
+
+        if (usePhotoMode) {
+            val rect = computePhotoDrawRect(viewport, dayOfficeBitmap.width, dayOfficeBitmap.height, userZoom, userPan)
+            val nightBlend = nightBlendFor(state.effectiveHourFloat, phase, weather)
+            val warmTint = when {
+                phase == ResolvedPhase.PAGI -> ((10f - state.effectiveHourFloat) / 4.5f).coerceIn(0.18f, 0.65f)
+                phase == ResolvedPhase.SORE -> ((state.effectiveHourFloat - 15.0f) / 3.5f).coerceIn(0.28f, 0.85f)
+                else -> 0f
+            }
+            val coolTint = when {
+                nightBlend > 0.6f -> 0.42f
+                weather == WeatherMode.HUJAN || weather == WeatherMode.BADAI -> 0.28f
+                else -> 0f
+            }
+
+            drawPhotoOfficeBackdrop(
+                dayBitmap = dayOfficeBitmap,
+                nightBitmap = nightOfficeBitmap,
+                rect = rect,
+                nightBlend = nightBlend,
+                phase = phase,
+                weather = weather,
+                timeSec = timeSec,
+                stormFlash = stormFlash,
+            )
+
+            val placements = buildPhotoPlacements(rect)
+            val showAllLabels = userZoom >= 1.24f || state.searchQuery.isNotBlank() || state.favoritesOnly || state.selectedZone != OfficeZone.SEMUA
+            drawPhotoCharacters(
+                placements = placements,
+                nightBlend = nightBlend,
+                warmTint = warmTint,
+                coolTint = coolTint,
+                stormFlash = stormFlash,
+                selectedSlotId = state.selectedSlotId,
+                activeBubbleSlotIds = activeBubbleSlotIds,
+                showAllLabels = showAllLabels,
+                timeSec = timeSec,
+                matchesFilter = { state.matchesFilter(it) },
+            )
+
+            drawPhotoRoomLabels(
+                rect = rect,
+                selectedZone = state.selectedZone,
+                nightBlend = nightBlend,
+                zoom = userZoom,
+            )
+
+            drawWeatherForeground(phase = phase, weather = weather, timeSec = timeSec)
+
+            val nowMs = System.currentTimeMillis()
+            val placedRects = mutableListOf<android.graphics.RectF>()
+            val placementById = placements.associateBy { it.slot.id }
+            state.activeBubbles.values.sortedBy { it.shownAtMs }.forEach { bubble ->
+                val bSlot = slotMap[bubble.slotId] ?: return@forEach
+                val p = placementById[bubble.slotId] ?: return@forEach
+                if (p.isSleeping || state.isSlotSleeping(bSlot.id)) return@forEach
+                val elapsed = (nowMs - bubble.shownAtMs).coerceAtLeast(0L)
+                val progress = (elapsed.toFloat() / bubble.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                if (progress >= 1f) return@forEach
+
+                val drawnRect = drawIsoSpeechBubble(
+                    headAnchor = p.headAnchor,
+                    isNight = nightBlend >= 0.48f,
+                    alpha = 1f,
+                    unit = p.charUnit * 0.85f,
+                    headline = bubble.text,
+                    source = bubble.tag,
+                    kind = bubble.kind,
+                    speakerName = bSlot.name,
+                    lifeProgress = progress,
+                    placedRects = placedRects,
+                )
+                if (drawnRect != null) placedRects += drawnRect
+            }
+            return@Canvas
+        }
+
         val cam1 = computeCamera(viewport, alpha = 1f, stormFlash = stormFlash)
         val cam1Eff = computeCamera(viewport, alpha = floor1Alpha, stormFlash = stormFlash)
         val cam2Eff = computeCamera(viewport, alpha = floor2Alpha, stormFlash = stormFlash)
@@ -811,10 +1028,8 @@ fun Office3DCanvas(
             }.sortedBy { cam1.depthOf(it.x, it.y) }
         }
 
-        val slotMap = state.slots.associateBy { it.id }
         val showAllLabels = userZoom >= 1.12f || state.searchQuery.isNotBlank() || state.favoritesOnly || state.selectedZone != OfficeZone.SEMUA
         val simCharById = simCharsByFloor.values.flatten().associateBy { it.slotId }
-        val activeBubbleSlotIds = state.activeBubbles.keys
 
         fun renderCharOn(floorCam: IsoCamera, sc: SimCharacter) {
             val slot = slotMap[sc.slotId] ?: return

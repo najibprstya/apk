@@ -32,27 +32,24 @@ data class DialogueScenario(
 )
 
 /**
- * Rich, natural, human-like Indonesian office dialogue bank with anti-repeat memory.
- * - Room-specific small talk (KAFE, CHILL/BILLIARD, KOLAM, KERJA, COMMAND, SERVER, LOBBY, TOILET)
- * - Everyday life banter (kopi, makan siang, hujan, macet, tidur, drakor, musik, gajian, charger, AC)
- * - Varied, natural news gossip threads
- * - Realistic solo thoughts (NEVER calls out another person's name when alone!)
+ * Santai, akrab, dan natural — gaya ngobrol sehari-hari anak kantor/tongkrongan Indonesia
+ * (gue/lo, udah, belum, banget, mager, gabut, kopsu, laper, gass, wkwk, deh/nih/sih/dong).
  */
 object OfficeDialogueBank {
     private val recentIds = ArrayDeque<String>()
-    private const val MAX_RECENT = 14
+    private const val MAX_RECENT = 18
 
     fun inferZoneFromPosition(x: Float, y: Float): OfficeZone = when {
         x < 0f -> OfficeZone.KOLAM
         y < 5.72f -> when {
-            x < 3.32f -> OfficeZone.CHILL // Quiet rest nook
+            x < 3.32f -> OfficeZone.CHILL
             x < 6.32f -> OfficeZone.SERVER
             x < 9.36f -> OfficeZone.TOILET
             else -> OfficeZone.KERJA
         }
         y < 11.72f -> when {
             x >= 14.32f -> OfficeZone.COMMAND
-            else -> OfficeZone.SEMUA // Central corridor / library hub
+            else -> OfficeZone.SEMUA
         }
         else -> when {
             x < 8.32f -> OfficeZone.CHILL
@@ -82,76 +79,76 @@ object OfficeDialogueBank {
         seed: Int,
         preferNews: Boolean,
     ): DialogueScenario {
-        // 1. Fresh natural news gossip when near each other
+        // 1. Gosip berita santai pas lagi barengan
         if (headline != null && preferNews) {
             val shortTitle = headline.title.take(78)
             val newsScenarios = listOf(
                 DialogueScenario(
-                    "news_curious_${headline.source}_${seed % 5}",
+                    "news_gossip_${headline.source}_${seed % 5}",
                     listOf(
-                        DialogueTurn(true, "Eh $nameB, tadi sempet liat berita ${headline.source} yang ini gak? \"$shortTitle\"", headline.source, 7_400L),
-                        DialogueTurn(false, "Oh iya baru baca dikit tadi $nameA, menurutmu beneran bakal rame lagi?", "BALAS", 6_000L),
-                        DialogueTurn(true, "Kayaknya sih iya, dari tadi pagi aja udah naik terus di beranda.", "LANJUT", 5_400L),
+                        DialogueTurn(true, "Eh $nameB, udah liat berita ${headline.source} yang ini belom? \"$shortTitle\"", headline.source, 7_400L),
+                        DialogueTurn(false, "Anjir baru tau gue $nameA, seriusan tuh?", "BALAS", 5_600L),
+                        DialogueTurn(true, "Hooh, rame banget di beranda dari tadi wkwk.", "LANJUT", 5_200L),
                     ),
                 ),
                 DialogueScenario(
-                    "news_skeptic_${headline.source}_${seed % 5}",
+                    "news_kaget_${headline.source}_${seed % 5}",
                     listOf(
-                        DialogueTurn(true, "$nameB, baca deh headline ${headline.source}: $shortTitle", headline.source, 7_400L),
-                        DialogueTurn(false, "Seriusan? Kok aku agak kaget ya bacanya, coba cek sumber lengkapnya deh.", "BALAS", 6_000L),
-                        DialogueTurn(true, "Ada di papan berita atas tuh $nameB, tinggal buka aja.", "LANJUT", 5_400L),
+                        DialogueTurn(true, "Woy $nameB, baca deh nih dari ${headline.source}: $shortTitle", headline.source, 7_400L),
+                        DialogueTurn(false, "Buset cepet banget ya, bentar gue cek dulu deh.", "BALAS", 5_800L),
+                        DialogueTurn(true, "Tuh ada di papan atas $nameB, langsung klik aja.", "LANJUT", 5_000L),
                     ),
                 ),
                 DialogueScenario(
-                    "news_chill_${headline.source}_${seed % 5}",
+                    "news_grup_${headline.source}_${seed % 5}",
                     listOf(
-                        DialogueTurn(true, "Udah denger belum $nameB? Lagi rame nih: $shortTitle", headline.source, 7_400L),
-                        DialogueTurn(false, "Pantesan $nameA, di grup temenku juga pada bahas itu dari tadi.", "BALAS", 5_800L),
+                        DialogueTurn(true, "Eh $nameB, lagi viral nih: $shortTitle", headline.source, 7_200L),
+                        DialogueTurn(false, "Pantesan $nameA, di grup WA sebelah juga pada ribut bahas gituan!", "BALAS", 5_800L),
                     ),
                 ),
                 DialogueScenario(
-                    "news_amazed_${headline.source}_${seed % 5}",
+                    "news_santai_${headline.source}_${seed % 5}",
                     listOf(
-                        DialogueTurn(true, "Liat deh $nameB, barusan lewat dari ${headline.source}: $shortTitle", headline.source, 7_400L),
-                        DialogueTurn(false, "Waduh cepet banget ya perkembangan berita sekarang, nggak nyangka.", "BALAS", 5_900L),
-                        DialogueTurn(true, "Iya bener $nameB, kita pantau aja nanti sore gimana kelanjutannya.", "LANJUT", 5_200L),
+                        DialogueTurn(true, "Liat deh $nameB, lewat mulu di timeline nih: $shortTitle", headline.source, 7_200L),
+                        DialogueTurn(false, "Waduh ada-ada aja ya berita jaman sekarang, gue pantau aja deh.", "BALAS", 5_800L),
+                        DialogueTurn(true, "Sama, mager ikut debatnya juga haha.", "LANJUT", 5_000L),
                     ),
                 ),
             )
             return pickFresh(newsScenarios, seed)
         }
 
-        // 2. Activity & room-specific authentic conversations
+        // 2. Obrolan tongkrongan sesuai ruangan & aktivitas
         val roomCandidates = mutableListOf<DialogueScenario>()
         if (actA == CharacterActivity.BILLIARD || actB == CharacterActivity.BILLIARD || sharedZone == OfficeZone.CHILL) {
             roomCandidates += listOf(
                 DialogueScenario(
                     "billiard_1",
                     listOf(
-                        DialogueTurn(true, "Santai dulu bentar ya $nameB, bola 8-nya agak nanggung nih.", "BILLIARD", 6_000L),
-                        DialogueTurn(false, "Tenang $nameA, pake sudut pantul kanan aja biar aman.", "BALAS", 5_600L),
-                        DialogueTurn(true, "Nah sip, makasih saran sudutnya!", "LANJUT", 4_800L),
+                        DialogueTurn(true, "Sabar bro $nameB, bola 8-nya nanggung banget nih.", "BILLIARD", 5_800L),
+                        DialogueTurn(false, "Gas pantul kanan aja $nameA, pasti masuk!", "BALAS", 5_400L),
+                        DialogueTurn(true, "Wkwk doa lo mujarab nih, liat ya!", "LANJUT", 4_800L),
                     ),
                 ),
                 DialogueScenario(
                     "billiard_2",
                     listOf(
-                        DialogueTurn(true, "Wah break kamu tadi rapi banget sih $nameB.", "BILLIARD", 5_600L),
-                        DialogueTurn(false, "Hoki doang $nameA, tadi sempet meleset dikit kok.", "BALAS", 5_400L),
+                        DialogueTurn(true, "Gila break lo barusan cakep amat $nameB!", "BILLIARD", 5_600L),
+                        DialogueTurn(false, "Hoki doang itu mah $nameA, aslinya grogi gue haha.", "BALAS", 5_400L),
                     ),
                 ),
                 DialogueScenario(
                     "chill_sofa_1",
                     listOf(
-                        DialogueTurn(true, "Sofa di sini enak banget ya $nameB, bikin males balik meja.", "CHILL", 5_900L),
-                        DialogueTurn(false, "Iya nih, tapi bentar lagi aku lanjut beresin tugas dikit lagi kok.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Duh sofa ini bikin pw parah $nameB, mager balik meja gue.", "CHILL", 5_800L),
+                        DialogueTurn(false, "Sama lagi, tapi bentaran doang deh abis itu lanjut lagi.", "BALAS", 5_500L),
                     ),
                 ),
                 DialogueScenario(
                     "chill_sofa_2",
                     listOf(
-                        DialogueTurn(true, "Lagu lofi yang diputer sekarang adem banget gak sih $nameB?", "CHILL", 5_800L),
-                        DialogueTurn(false, "Bener $nameA, enak banget buat ngilangin penat abis mikir lama.", "BALAS", 5_500L),
+                        DialogueTurn(true, "Enak banget ya lagu lofi-nya $nameB, bikin ngantuk santai.", "CHILL", 5_800L),
+                        DialogueTurn(false, "Iya parah, kepala jadi adem abis liat layar mulu.", "BALAS", 5_500L),
                     ),
                 ),
             )
@@ -162,31 +159,31 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "kafe_1",
                     listOf(
-                        DialogueTurn(true, "$nameB, aku pesen es kopi susu gula aren nih, kamu mau juga?", "KAFE", 6_000L),
-                        DialogueTurn(false, "Boleh banget $nameA, yang less sugar sama less ice ya.", "BALAS", 5_600L),
-                        DialogueTurn(true, "Oke siap, nanti aku bawain sekalian pas jadi.", "LANJUT", 4_900L),
+                        DialogueTurn(true, "$nameB, gue mau pesen kopsu gula aren nih, nitip gak?", "KAFE", 5_800L),
+                        DialogueTurn(false, "Gass $nameA! Less sugar ya, ntar gue transfer.", "BALAS", 5_400L),
+                        DialogueTurn(true, "Sip santai, paling bentaran juga jadi.", "LANJUT", 4_800L),
                     ),
                 ),
                 DialogueScenario(
                     "kafe_2",
                     listOf(
-                        DialogueTurn(true, "Wangi kopi barusan enak banget ya $nameB, bikin melek lagi.", "KAFE", 5_800L),
-                        DialogueTurn(false, "Iya baristanya lagi nge-brew biji baru kayaknya hari ini.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Gila wangi kopinya kecium sampe situ $nameB, melek langsung gue.", "KAFE", 5_800L),
+                        DialogueTurn(false, "Emang lagi pake biji baru kali ya, enak banget baunya.", "BALAS", 5_500L),
                     ),
                 ),
                 DialogueScenario(
                     "kafe_3",
                     listOf(
-                        DialogueTurn(true, "Croissant di etalase kelihatan masih anget tuh $nameB.", "KAFE", 5_700L),
-                        DialogueTurn(false, "Jangan bikin ngiler dong $nameA, baru aja niat ngurangin ngemil!", "BALAS", 5_800L),
-                        DialogueTurn(true, "Haha sekali-kali gapapa lah buat mood booster.", "LANJUT", 4_900L),
+                        DialogueTurn(true, "Liat croissant di situ $nameB, masih anget kayaknya tuh.", "KAFE", 5_600L),
+                        DialogueTurn(false, "Ah elah $nameA jangan mancing! Gue lagi sok-sokan diet nih wkwk.", "BALAS", 5_800L),
+                        DialogueTurn(true, "Halah diet mulai besok aja lah, sikat satu dulu!", "LANJUT", 4_900L),
                     ),
                 ),
                 DialogueScenario(
                     "kafe_4",
                     listOf(
-                        DialogueTurn(true, "Kamu tim kopi panas apa es kopi sih $nameB?", "KAFE", 5_600L),
-                        DialogueTurn(false, "Kalau cuaca adem gini enaknya panas, tapi kalau siang wajib es!", "BALAS", 5_800L),
+                        DialogueTurn(true, "Lo tim es kopi apa kopi anget $nameB?", "KAFE", 5_400L),
+                        DialogueTurn(false, "Kalo adem gini anget sih enak, cuma siang mah wajib es!", "BALAS", 5_600L),
                     ),
                 ),
             )
@@ -197,15 +194,15 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "kolam_1",
                     listOf(
-                        DialogueTurn(true, "Airnya pas banget nih $nameB, nggak terlalu dingin.", "KOLAM", 5_600L),
-                        DialogueTurn(false, "Asik banget ya, lumayan buat ngilangin pegel di bahu.", "BALAS", 5_500L),
+                        DialogueTurn(true, "Weh seger banget airnya $nameB, pas gak bikin menggigil.", "KOLAM", 5_600L),
+                        DialogueTurn(false, "Asli enak banget, bahu yang kaku langsung enakan nih.", "BALAS", 5_500L),
                     ),
                 ),
                 DialogueScenario(
                     "kolam_2",
                     listOf(
-                        DialogueTurn(true, "Baru dua putaran aja udah lumayan kerasa nih napasnya.", "KOLAM", 5_600L),
-                        DialogueTurn(false, "Pelan-pelan aja $nameA, abis ini kita minum hangat di kafe.", "BALAS", 5_400L),
+                        DialogueTurn(true, "Baru dua putaran napas gue udah ngos-ngosan wkwk.", "KOLAM", 5_600L),
+                        DialogueTurn(false, "Haha santai aja $nameA, abis ini ngopi bentar yuk.", "BALAS", 5_400L),
                     ),
                 ),
             )
@@ -216,32 +213,32 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "kerja_1",
                     listOf(
-                        DialogueTurn(true, "$nameB, list kerjaan kamu hari ini masih banyak nggak?", "KERJA", 5_800L),
-                        DialogueTurn(false, "Tinggal dua poin lagi sih $nameA, kelar habis istirahat kayaknya.", "BALAS", 5_600L),
-                        DialogueTurn(true, "Mantap, kabarin aja kalau butuh bantuan cek bareng ya.", "LANJUT", 5_000L),
+                        DialogueTurn(true, "$nameB, kerjaan lo hari ini masih numpuk gak?", "KERJA", 5_600L),
+                        DialogueTurn(false, "Dikit lagi kelar sih $nameA, sisa dua printilan doang.", "BALAS", 5_400L),
+                        DialogueTurn(true, "Mantap, bilang aja kalo butuh dibantuin ya.", "LANJUT", 4_800L),
                     ),
                 ),
                 DialogueScenario(
                     "kerja_2",
                     listOf(
-                        DialogueTurn(true, "Eh charger laptopku sempet kelihatan di sekitar mejamu nggak $nameB?", "KERJA", 6_000L),
-                        DialogueTurn(false, "Coba cek di dekat colokan ruang meeting deh, tadi kayaknya ada.", "BALAS", 5_800L),
-                        DialogueTurn(true, "Oh iya bener, nanti aku samperin. Makasih ya!", "LANJUT", 4_800L),
+                        DialogueTurn(true, "Eh $nameB, liat charger laptop gue gak? Tadi perasaan di sini deh.", "KERJA", 5_800L),
+                        DialogueTurn(false, "Kayaknya ketinggalan di ruang meeting deh, tadi gue liat ada kabel putih.", "BALAS", 5_800L),
+                        DialogueTurn(true, "Oalah iya bener, makasih ya bre!", "LANJUT", 4_800L),
                     ),
                 ),
                 DialogueScenario(
                     "kerja_3",
                     listOf(
-                        DialogueTurn(true, "Menurutmu AC ruangan ini agak kedinginan nggak sih $nameB?", "KERJA", 5_800L),
-                        DialogueTurn(false, "Iya lumayan, makanya aku selalu sedia jaket tipis di tas.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Anjir AC-nya kenceng banget gak sih $nameB? Berasa di kulkas.", "KERJA", 5_800L),
+                        DialogueTurn(false, "Bener banget, untung gue bawa jaket tiap hari.", "BALAS", 5_400L),
                     ),
                 ),
                 DialogueScenario(
                     "kerja_4",
                     listOf(
-                        DialogueTurn(true, "Aku baru nemu ide lumayan oke nih buat project minggu ini.", "KERJA", 5_800L),
-                        DialogueTurn(false, "Oh ya? Coba ceritain garis besarnya dulu dong $nameA.", "BALAS", 5_500L),
-                        DialogueTurn(true, "Bentar ya aku rapihin catatannya dulu biar gampang dijelasin.", "LANJUT", 5_200L),
+                        DialogueTurn(true, "Bro $nameB, gue barusan kepikiran ide lumayan nih buat project kita.", "KERJA", 5_800L),
+                        DialogueTurn(false, "Wih mantap, spill dikit dong $nameA!", "BALAS", 5_400L),
+                        DialogueTurn(true, "Bentar gue rapiin dulu catetannya biar enak dijelasin haha.", "LANJUT", 5_200L),
                     ),
                 ),
             )
@@ -252,8 +249,8 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "server_1",
                     listOf(
-                        DialogueTurn(true, "Suhu rak server hari ini stabil aman kan $nameB?", "SERVER", 5_800L),
-                        DialogueTurn(false, "Aman $nameA, indikatornya hijau semua dari pagi.", "BALAS", 5_400L),
+                        DialogueTurn(true, "Rak server aman kan $nameB? Gak ada yang merah tuh?", "SERVER", 5_600L),
+                        DialogueTurn(false, "Aman sentosa $nameA, ijo semua dari tadi pagi.", "BALAS", 5_400L),
                     ),
                 ),
             )
@@ -264,36 +261,36 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "lobby_1",
                     listOf(
-                        DialogueTurn(true, "Tadi berangkat ke kantor macet banget nggak $nameB?", "LOBBY", 5_800L),
-                        DialogueTurn(false, "Lumayan padat di perempatan, untung berangkat lebih awal dikit.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Tadi berangkat macet gak di jalan $nameB?", "LOBBY", 5_600L),
+                        DialogueTurn(false, "Lumayan parah di lampu merah, untung gue gas lebih pagi.", "BALAS", 5_600L),
                     ),
                 ),
                 DialogueScenario(
                     "lobby_2",
                     listOf(
-                        DialogueTurn(true, "Area lobi hari ini kelihatan rapi banget ya $nameB.", "LOBBY", 5_600L),
-                        DialogueTurn(false, "Iya, apalagi cahayanya masuk bagus banget dari kaca depan.", "BALAS", 5_500L),
+                        DialogueTurn(true, "Enak juga ya duduk di lobi $nameB, adem banget.", "LOBBY", 5_600L),
+                        DialogueTurn(false, "Iya apalagi cahayanya masuk bagus, cocok buat foto-foto haha.", "BALAS", 5_500L),
                     ),
                 ),
             )
         }
 
-        // 3. Weather & time-of-day natural human banter
+        // 3. Cuaca & jam ngobrol santai
         val weatherCandidates = when (weather) {
             WeatherMode.HUJAN -> listOf(
                 DialogueScenario(
                     "rain_1",
                     listOf(
-                        DialogueTurn(true, "Hujannya awet banget ya $nameB, tadi bawa payung nggak?", "CUACA", 5_900L),
-                        DialogueTurn(false, "Nggak bawa lagi $nameA, semoga ntar sore udah reda pas pulang.", "BALAS", 5_700L),
+                        DialogueTurn(true, "Yah hujan awet banget nih $nameB, lo bawa payung gak?", "CUACA", 5_800L),
+                        DialogueTurn(false, "Kagak lagi $nameA, moga aja pas pulang udah terang deh.", "BALAS", 5_600L),
                     ),
                 ),
                 DialogueScenario(
                     "rain_2",
                     listOf(
-                        DialogueTurn(true, "Hujan gini paling enak makan yang anget-anget nggak sih?", "CUACA", 5_800L),
-                        DialogueTurn(false, "Setuju banget $nameA, mie kuah pakai telor kayaknya mantap tuh.", "BALAS", 5_600L),
-                        DialogueTurn(true, "Duh jadi kepikiran beneran kan!", "LANJUT", 4_800L),
+                        DialogueTurn(true, "Ujan gini paling mantep makan mie kuah telor gak sih?", "CUACA", 5_600L),
+                        DialogueTurn(false, "Waduh parah $nameA, pake cabe rawit pula! Jadi laper beneran nih.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Ayo lah bentar lagi kita cari!", "LANJUT", 4_800L),
                     ),
                 ),
             )
@@ -301,8 +298,8 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "storm_1",
                     listOf(
-                        DialogueTurn(true, "Barusan liat kilatnya nggak $nameB? Kenceng banget suaranya.", "CUACA", 5_800L),
-                        DialogueTurn(false, "Iya kaget dikit tadi, untung kaca di sini kedap & aman.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Buset $nameB denger gledek barusan gak? Kenceng amat!", "CUACA", 5_800L),
+                        DialogueTurn(false, "Anjir kaget gue tadi, untung di dalem adem ayem aja.", "BALAS", 5_500L),
                     ),
                 ),
             )
@@ -310,8 +307,8 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "fog_1",
                     listOf(
-                        DialogueTurn(true, "Lihat keluar deh $nameB, kabutnya lumayan turun hari ini.", "CUACA", 5_800L),
-                        DialogueTurn(false, "Iya, vibes-nya jadi kayak lagi di Puncak ya.", "BALAS", 5_400L),
+                        DialogueTurn(true, "Woy liat luar $nameB, kabutnya tebel banget kayak di Puncak.", "CUACA", 5_700L),
+                        DialogueTurn(false, "Iya gila, vibes-nya jadi pengen ngopi sambil nyemil pisang goreng.", "BALAS", 5_600L),
                     ),
                 ),
             )
@@ -323,15 +320,15 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "pagi_1",
                     listOf(
-                        DialogueTurn(true, "Pagi $nameB, udah sempet sarapan sebelum ke kantor?", "OBROLAN", 5_700L),
-                        DialogueTurn(false, "Baru roti dikit aja nih $nameA, paling nanti agak siang nyari makan.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Pagi $nameB, udah sarapan belom? Jangan cuma ngopi doang woy.", "OBROLAN", 5_800L),
+                        DialogueTurn(false, "Baru roti doang nih $nameA, ntar agak siangan baru makan berat.", "BALAS", 5_600L),
                     ),
                 ),
                 DialogueScenario(
                     "pagi_2",
                     listOf(
-                        DialogueTurn(true, "Tadi malam tidur cukup nggak? Kayaknya kamu seger banget pagi ini.", "OBROLAN", 5_900L),
-                        DialogueTurn(false, "Lumayan nih, kemarin sengaja nggak begadang soalnya.", "BALAS", 5_500L),
+                        DialogueTurn(true, "Wih seger amat lo pagi ini $nameB, tidur cepet ya semalem?", "OBROLAN", 5_700L),
+                        DialogueTurn(false, "Hooh nih, lagi gak begadang nonton bola soalnya wkwk.", "BALAS", 5_500L),
                     ),
                 ),
             )
@@ -339,16 +336,16 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "siang_1",
                     listOf(
-                        DialogueTurn(true, "$nameB, nanti makan siang ada rencana nyari di mana?", "OBROLAN", 5_700L),
-                        DialogueTurn(false, "Belum kepikiran nih, aku ngikut aja kalau pada bareng.", "BALAS", 5_400L),
-                        DialogueTurn(true, "Sip, ntar aku kabarin pas jam makan ya.", "LANJUT", 4_800L),
+                        DialogueTurn(true, "$nameB, ntar makan siang mau di mana nih?", "OBROLAN", 5_500L),
+                        DialogueTurn(false, "Terserah sih, gue ngikut yang rame aja biar seru.", "BALAS", 5_400L),
+                        DialogueTurn(true, "Sip, ntar gue panggil pas jam makan ya.", "LANJUT", 4_800L),
                     ),
                 ),
                 DialogueScenario(
                     "siang_2",
                     listOf(
-                        DialogueTurn(true, "Jam segini emang rawan banget ngantuk ya $nameB.", "OBROLAN", 5_600L),
-                        DialogueTurn(false, "Bener $nameA, stretching bentar sama minum air putih lumayan ngebantu.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Jam segini emang paling rawan ngantuk dah $nameB.", "OBROLAN", 5_600L),
+                        DialogueTurn(false, "Asli banget, abis makan bawaannya pengen merem lima menit.", "BALAS", 5_600L),
                     ),
                 ),
             )
@@ -356,15 +353,15 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "sore_1",
                     listOf(
-                        DialogueTurn(true, "Nggak kerasa udah sore aja ya $nameB, cepat banget hari ini.", "OBROLAN", 5_800L),
-                        DialogueTurn(false, "Iya bener, padahal tadi rasanya baru banget buka laptop pagi-pagi.", "BALAS", 5_600L),
+                        DialogueTurn(true, "Cepet banget udah sore lagi ya $nameB, perasaan baru nyampe tadi.", "OBROLAN", 5_700L),
+                        DialogueTurn(false, "Iya parah, tiba-tiba udah mau balik aja.", "BALAS", 5_400L),
                     ),
                 ),
                 DialogueScenario(
                     "sore_2",
                     listOf(
-                        DialogueTurn(true, "Abis pulang nanti langsung istirahat apa ada rencana keluar?", "OBROLAN", 5_800L),
-                        DialogueTurn(false, "Kayaknya langsung santai di rumah aja sih $nameA, mumpung tenang.", "BALAS", 5_500L),
+                        DialogueTurn(true, "Abis balik mau nongkrong apa langsung rebahan nih?", "OBROLAN", 5_600L),
+                        DialogueTurn(false, "Rebahan lah $nameA, badan rasanya udah minta dipeluk kasur.", "BALAS", 5_600L),
                     ),
                 ),
             )
@@ -372,49 +369,56 @@ object OfficeDialogueBank {
                 DialogueScenario(
                     "malam_1",
                     listOf(
-                        DialogueTurn(true, "Masih kuat melek nggak $nameB? Udah lumayan malam nih.", "OBROLAN", 5_700L),
-                        DialogueTurn(false, "Dikit lagi kelar kok $nameA, abis itu langsung rebahan.", "BALAS", 5_500L),
+                        DialogueTurn(true, "Masih kuat gak lo $nameB? Udah lumayan malem nih.", "OBROLAN", 5_600L),
+                        DialogueTurn(false, "Dikit lagi beres kok $nameA, abis ini langsung tepar gue.", "BALAS", 5_500L),
                     ),
                 ),
             )
         }
 
-        // 4. Universal warm everyday banter
+        // 4. Obrolan random sehari-hari yang akrab banget
         val everydayCandidates = listOf(
             DialogueScenario(
                 "life_weekend",
                 listOf(
-                    DialogueTurn(true, "Akhir pekan besok ada rencana jalan ke mana $nameB?", "OBROLAN", 5_800L),
-                    DialogueTurn(false, "Paling olahraga pagi bentar terus lanjut rebahan sih, kamu?", "BALAS", 5_600L),
-                    DialogueTurn(true, "Sama kayaknya, butuh ngecas energi dikit minggu ini.", "LANJUT", 5_000L),
+                    DialogueTurn(true, "Weekend besok ada agenda gak $nameB?", "OBROLAN", 5_500L),
+                    DialogueTurn(false, "Paling lari pagi bentar terus tidur lagi sih, lo?", "BALAS", 5_600L),
+                    DialogueTurn(true, "Sama dah, butuh ngecas badan banget minggu ini.", "LANJUT", 5_000L),
                 ),
             ),
             DialogueScenario(
                 "life_watch",
                 listOf(
-                    DialogueTurn(true, "Lagi ada tontonan atau series seru yang kamu ikutin nggak $nameB?", "OBROLAN", 5_900L),
-                    DialogueTurn(false, "Ada beberapa sih di watchlist, cuma belum sempet lanjut nonton aja.", "BALAS", 5_600L),
+                    DialogueTurn(true, "Ada rekomendasi tontonan yang seru gak $nameB? Lagi gabut nih.", "OBROLAN", 5_800L),
+                    DialogueTurn(false, "Banyak sih di daftar gue, cuma belum sempet gue tamatin semua wkwk.", "BALAS", 5_600L),
                 ),
             ),
             DialogueScenario(
                 "life_water",
                 listOf(
-                    DialogueTurn(true, "Jangan lupa minum air putih dulu $nameB, dari tadi fokus terus.", "OBROLAN", 5_700L),
-                    DialogueTurn(false, "Oh iya bener, untung diingetin! Makasih ya $nameA.", "BALAS", 5_400L),
+                    DialogueTurn(true, "Eh minum dulu $nameB, jangan fokus mulu tar kering.", "OBROLAN", 5_500L),
+                    DialogueTurn(false, "Oh iya bener, untung diingetin lo $nameA!", "BALAS", 5_400L),
                 ),
             ),
             DialogueScenario(
-                "life_sport",
+                "life_pegel",
                 listOf(
-                    DialogueTurn(true, "Punggung udah mulai pegel nih kebanyakan duduk hari ini.", "OBROLAN", 5_700L),
-                    DialogueTurn(false, "Sama banget, ayo kapan-kapan jalan santai sore bareng.", "BALAS", 5_400L),
+                    DialogueTurn(true, "Duh pinggang udah mulai encok kebanyakan duduk nih.", "OBROLAN", 5_600L),
+                    DialogueTurn(false, "Sama woy, ayo kapan-kapan jalan sore biar gak kaku amat.", "BALAS", 5_500L),
                 ),
             ),
             DialogueScenario(
                 "life_snack",
                 listOf(
-                    DialogueTurn(true, "Camilan di meja depan masih ada nggak ya $nameB?", "OBROLAN", 5_600L),
-                    DialogueTurn(false, "Tadi sih masih kelihatan sisa dikit, buruan dicek deh.", "BALAS", 5_400L),
+                    DialogueTurn(true, "Camilan depan masih ada gak sih $nameB?", "OBROLAN", 5_400L),
+                    DialogueTurn(false, "Tadi sih masih sisa dikit, cepetan gih sebelum disikat yang lain!", "BALAS", 5_500L),
+                ),
+            ),
+            DialogueScenario(
+                "life_gajian",
+                listOf(
+                    DialogueTurn(true, "Tanggal segini masih aman gak dompet lo $nameB? wkwk", "OBROLAN", 5_600L),
+                    DialogueTurn(false, "Diem-diem aja dah $nameA, yang penting masih bisa beli es kopi.", "BALAS", 5_500L),
                 ),
             ),
         )
@@ -429,8 +433,7 @@ object OfficeDialogueBank {
     }
 
     /**
-     * Natural solo remark / inner thought when NO coworker is physically nearby.
-     * Strictly never addresses another person by name!
+     * Gumaman santai pas lagi sendirian (TIDAK pernah manggil nama orang lain).
      */
     fun pickSoloThought(
         zone: OfficeZone,
@@ -443,47 +446,47 @@ object OfficeDialogueBank {
         val pool = mutableListOf<Pair<String, String>>()
         when (zone) {
             OfficeZone.KAFE -> pool += listOf(
-                "Wangi kopinya bikin rileks banget..." to "KAFE",
-                "Enaknya es kopi apa teh hangat ya?" to "KAFE",
+                "Duh bau kopinya bikin ngiler parah..." to "KAFE",
+                "Enaknya es kopi susu apa teh anget ya?" to "KAFE",
             )
             OfficeZone.CHILL -> pool += listOf(
-                "Duduk sebentar biar pikiran fresh lagi." to "CHILL",
-                "Suasana ruangan ini nyaman banget." to "CHILL",
+                "Ngaso bentar ah, lumayan biar seger." to "CHILL",
+                "Adem banget di sini, bikin males gerak." to "CHILL",
             )
             OfficeZone.KERJA, OfficeZone.COMMAND -> pool += listOf(
-                "Fokus beresin satu per satu dulu deh." to "FOKUS",
-                "Cek catatan biar nggak ada yang kelewat." to "FOKUS",
+                "Oke gas satu-satu biar cepet kelar." to "FOKUS",
+                "Bentar cek catetan dulu biar gak ada yang miss." to "FOKUS",
             )
             OfficeZone.KOLAM -> pool += listOf(
-                "Seger banget air kolamnya..." to "KOLAM",
-                "Dua putaran lagi terus istirahat." to "KOLAM",
+                "Weh seger banget airnya..." to "KOLAM",
+                "Dua putaran lagi abis itu mentas ah." to "KOLAM",
             )
             OfficeZone.SERVER -> pool += listOf(
-                "Semua lampu server kelihatan aman." to "SERVER",
+                "Ijo semua lampunya, aman nih." to "SERVER",
             )
             OfficeZone.TOILET -> pool += listOf(
-                "Cuci tangan dulu biar tetap bersih." to "TOILET",
+                "Cuci tangan dulu biar seger." to "TOILET",
             )
             else -> Unit
         }
-        if (weather == WeatherMode.HUJAN) pool += "Suara hujannya bikin tenang banget." to "CUACA"
-        if (weather == WeatherMode.BADAI) pool += "Petir di luar lumayan kenceng juga ya." to "CUACA"
-        if (weather == WeatherMode.BERKABUT) pool += "Kabutnya lumayan tebal sore ini." to "CUACA"
-        if (activity == CharacterActivity.COFFEE) pool += "Lumayan buat balikin energi dikit." to "KAFE"
-        if (activity == CharacterActivity.BILLIARD) pool += "Latihan bidik sudut dulu bentar..." to "BILLIARD"
+        if (weather == WeatherMode.HUJAN) pool += "Enak banget ya suara hujannya, bikin ngantuk." to "CUACA"
+        if (weather == WeatherMode.BADAI) pool += "Buset gledeknya kenceng bener." to "CUACA"
+        if (weather == WeatherMode.BERKABUT) pool += "Kabutnya tebel amat dah sore ini." to "CUACA"
+        if (activity == CharacterActivity.COFFEE) pool += "Nah gini kan langsung melek lagi." to "KAFE"
+        if (activity == CharacterActivity.BILLIARD) pool += "Coba tembak sudut kanan ah..." to "BILLIARD"
 
-        if (phase == ResolvedPhase.PAGI) pool += "Semangat pagi, mulai pelan-pelan." to "PAGI"
-        if (phase == ResolvedPhase.SIANG) pool += "Bentar lagi waktunya makan siang nih." to "SIANG"
-        if (phase == ResolvedPhase.SORE) pool += "Cahaya sore dari jendela bagus banget." to "SORE"
-        if (phase == ResolvedPhase.MALAM) pool += "Ditemenin musik lofi biar tetep rileks." to "MALAM"
+        if (phase == ResolvedPhase.PAGI) pool += "Oke santai, mulai pelan-pelan pagi ini." to "PAGI"
+        if (phase == ResolvedPhase.SIANG) pool += "Perut udah mulai bunyi nih, bentar lagi makan." to "SIANG"
+        if (phase == ResolvedPhase.SORE) pool += "Cakep banget cahaya sorenya dari kaca." to "SORE"
+        if (phase == ResolvedPhase.MALAM) pool += "Untung ada musik lofi, lumayan tenang." to "MALAM"
 
         if (headline != null && seed % 4 == 0) {
-            pool += "Baru sempet baca sekilas berita ${headline.source} tadi." to headline.source
+            pool += "Tadi sempet ngintip berita ${headline.source}, rame juga." to headline.source
         }
         pool += listOf(
-            "Minum air putih dulu biar nggak dehidrasi." to "PIKIRAN",
-            "Tarik napas sebentar, lanjut lagi nanti." to "PIKIRAN",
-            "Musik lofinya pas banget buat suasana sekarang." to "MUSIK",
+            "Minum air dulu deh biar gak oleng." to "PIKIRAN",
+            "Tarik napas bentar, jangan diporsir." to "PIKIRAN",
+            "Lagunya pas banget nih buat santai." to "MUSIK",
         )
         return pool[(seed and 0x7FFFFFFF) % pool.size]
     }

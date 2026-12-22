@@ -226,10 +226,10 @@ fun DrawScope.drawParkBackgroundGrounds(
         drawPaintedStrip(sx, roadSouthY0 + 0.36f, sx + stripeW, roadSouthY1 - 0.36f, groundZ + 0.010f, dashCol)
     }
 
-    // 3. Flush Architectural Stone Courtyard Terrace seated directly on Earth
-    val plazaTop = if (cam.isNight) Color(0xFF232C3D) else Color(0xFFEDF0F4)
-    val plazaLeft = if (cam.isNight) Color(0xFF171E2B) else Color(0xFFC8CFD8)
-    val plazaRight = if (cam.isNight) Color(0xFF121722) else Color(0xFFB4BCC7)
+    // 3. Flush Architectural Mottled Concrete Tile Courtyard Plaza (matches reference!)
+    val plazaTop = if (cam.isNight) Color(0xFF232C3D) else Color(0xFFDCE0E5)
+    val plazaLeft = if (cam.isNight) Color(0xFF171E2B) else Color(0xFFBDC4CC)
+    val plazaRight = if (cam.isNight) Color(0xFF121722) else Color(0xFFA9B1BA)
     drawIsoBox(
         cam = cam,
         x = wx0, y = wy0, z = groundZ,
@@ -239,22 +239,51 @@ fun DrawScope.drawParkBackgroundGrounds(
         rightColor = plazaRight,
         strokeColor = Color(0x220F172A),
         strokeWidth = 0.7f,
+        useGradient = false,
     )
 
-    // Subtle concrete paver grid across the courtyard terrace
+    // Subtle per-tile mottled concrete variation across courtyard pavers
+    val tileW = 2.0f
+    var tx = wx0
+    var tix = 0
+    while (tx < wx1 - 0.1f) {
+        val nextTx = (tx + tileW).coerceAtMost(wx1)
+        var ty = wy0
+        var tiy = 0
+        while (ty < wy1 - 0.1f) {
+            val nextTy = (ty + tileW).coerceAtMost(wy1)
+            val hash = kotlin.math.sin((tix * 31 + tiy * 73 + 7).toDouble()).toFloat()
+            if (kotlin.math.abs(hash) > 0.22f) {
+                val shadeF = 0.96f + hash * 0.045f
+                drawIsoQuad(
+                    cam.project(tx, ty, groundZ + 0.033f),
+                    cam.project(nextTx, ty, groundZ + 0.033f),
+                    cam.project(nextTx, nextTy, groundZ + 0.033f),
+                    cam.project(tx, nextTy, groundZ + 0.033f),
+                    fill = plazaTop.shade(shadeF).applyMood(cam),
+                )
+            }
+            ty = nextTy
+            tiy++
+        }
+        tx = nextTx
+        tix++
+    }
+
+    // Crisp concrete paver grout lines across the courtyard terrace
     val groutColor = if (cam.isNight) {
-        Color(0xFF475569).copy(alpha = 0.24f * cam.alpha)
+        Color(0xFF475569).copy(alpha = 0.26f * cam.alpha)
     } else {
-        Color(0xFF94A3B8).copy(alpha = 0.20f * cam.alpha)
+        Color(0xFF94A3B8).copy(alpha = 0.28f * cam.alpha)
     }
     var gx = wx0 + 2f
     while (gx < wx1) {
-        drawLine(groutColor, cam.project(gx, wy0, groundZ + 0.034f), cam.project(gx, wy1, groundZ + 0.034f), strokeWidth = 0.7f)
+        drawLine(groutColor, cam.project(gx, wy0, groundZ + 0.035f), cam.project(gx, wy1, groundZ + 0.035f), strokeWidth = 0.75f)
         gx += 2.0f
     }
     var gy = wy0 + 2f
     while (gy < wy1) {
-        drawLine(groutColor, cam.project(wx0, gy, groundZ + 0.034f), cam.project(wx1, gy, groundZ + 0.034f), strokeWidth = 0.7f)
+        drawLine(groutColor, cam.project(wx0, gy, groundZ + 0.035f), cam.project(wx1, gy, groundZ + 0.035f), strokeWidth = 0.75f)
         gy += 2.0f
     }
 

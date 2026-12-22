@@ -28,7 +28,7 @@ private fun skyHash(seed: Int): Float {
     return (x - kotlin.math.floor(x)).toFloat()
 }
 
-private fun DrawScope.drawDitheredLinearRect(
+internal fun DrawScope.drawDitheredLinearRect(
     colors: List<Color>,
     positions: FloatArray? = null,
     startY: Float,
@@ -52,7 +52,7 @@ private fun DrawScope.drawDitheredLinearRect(
     }
 }
 
-private fun DrawScope.drawDitheredRadialOval(
+internal fun DrawScope.drawDitheredRadialOval(
     center: Offset,
     rx: Float,
     ry: Float,
@@ -79,7 +79,7 @@ private fun DrawScope.drawDitheredRadialOval(
     }
 }
 
-private fun DrawScope.drawDitheredRadialRect(
+internal fun DrawScope.drawDitheredRadialRect(
     center: Offset,
     radius: Float,
     colors: List<Color>,

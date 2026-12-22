@@ -554,30 +554,30 @@ fun DrawScope.drawFloor1(
         drawOverhangAo = false,
     )
 
-    // 2. Mixed realistic interior floor finishes
-    // Concrete micro-cement: Open Workspace, Command/Meeting, Lobby
-    drawConcreteFloor(cam, 9.4f, 0.2f, top, 14.4f, 5.6f)
-    drawConcreteFloor(cam, 14.4f, 5.8f, top, 9.4f, 6.0f)
-    drawConcreteFloor(cam, 15.8f, 11.8f, top, 8.0f, 6.4f)
-    drawConcreteFloor(cam, 3.4f, 0.2f, top, 3.0f, 5.6f) // Server alcove
+    // 2. Mixed realistic interior floor finishes matching the reference architectural render
+    // Mottled cool-grey micro-cement concrete: Open Workspace, Command/Meeting, Lobby, Server
+    drawRealisticConcreteSlab(cam, 9.4f, 0.2f, top, 14.4f, 5.6f, seedBase = 11)
+    drawRealisticConcreteSlab(cam, 14.4f, 5.8f, top, 9.4f, 6.0f, seedBase = 23)
+    drawRealisticConcreteSlab(cam, 15.8f, 11.8f, top, 8.0f, 6.4f, seedBase = 37)
+    drawRealisticConcreteSlab(cam, 3.4f, 0.2f, top, 3.0f, 5.6f, seedBase = 49)
 
-    // Warm honey-oak hardwood planks: Chill/Billiard, Kopi & Barista, Central Library Corridor, West Focus
-    drawOakPlankFloor(cam, 0.2f, 11.8f, top, 8.2f, 6.4f) // CHILL
-    drawOakPlankFloor(cam, 8.4f, 11.8f, top, 7.4f, 6.4f) // KAFE
-    drawOakPlankFloor(cam, 0.2f, 5.8f, top, 14.2f, 6.0f) // West Lounge + Central Library corridor
+    // Multi-tone natural honey-oak hardwood planks: Chill, Kafe, Central Library Corridor, West Studio
+    drawRealisticOakPlankFloor(cam, 0.2f, 11.8f, top, 8.2f, 6.4f, seedBase = 71)
+    drawRealisticOakPlankFloor(cam, 8.4f, 11.8f, top, 7.4f, 6.4f, seedBase = 83)
+    drawRealisticOakPlankFloor(cam, 0.2f, 5.8f, top, 14.2f, 6.0f, seedBase = 97)
 
     // Pale terrazzo ceramic tiles: Toilet & Quiet Rest Nook
     drawTileFloor(cam, 6.4f, 0.2f, top, 3.0f, 5.6f, Color(0xFFE5E7EB)) // TOILET
     drawTileFloor(cam, 0.2f, 0.2f, top, 3.2f, 5.6f, Color(0xFFECEAE4)) // Rest nook
 
-    // Volumetric Blender window sunlight shafts falling across interior floors
+    // Volumetric architectural daylight shafts falling across interior floors
     val bShiftX = (cam.sunShiftX * 3.8f).coerceIn(-1.6f, 2.2f)
     val bShiftY = (cam.sunShiftY * 4.5f).coerceIn(1.2f, 3.4f)
-    drawSunlightFloorBeam(cam, 10.6f, 0.4f, 4.2f, 0.1f, top + 0.017f, bShiftX, bShiftY, intensity = 0.13f)
-    drawSunlightFloorBeam(cam, 16.8f, 0.4f, 4.6f, 0.1f, top + 0.017f, bShiftX, bShiftY, intensity = 0.12f)
-    drawSunlightFloorBeam(cam, 16.2f, 6.2f, 5.2f, 0.1f, top + 0.017f, bShiftX, bShiftY, intensity = 0.10f)
-    drawSunlightFloorBeam(cam, 1.4f, 12.6f, 5.2f, 0.1f, top + 0.017f, bShiftX * 0.7f, bShiftY * 0.75f, intensity = 0.11f)
-    drawSunlightFloorBeam(cam, 16.8f, 12.4f, 4.8f, 0.1f, top + 0.017f, bShiftX * 0.7f, bShiftY * 0.8f, intensity = 0.11f)
+    drawSunlightFloorBeam(cam, 10.6f, 0.4f, 4.2f, 0.1f, top + 0.017f, bShiftX, bShiftY, intensity = 0.14f)
+    drawSunlightFloorBeam(cam, 16.8f, 0.4f, 4.6f, 0.1f, top + 0.017f, bShiftX, bShiftY, intensity = 0.13f)
+    drawSunlightFloorBeam(cam, 16.2f, 6.2f, 5.2f, 0.1f, top + 0.017f, bShiftX, bShiftY, intensity = 0.11f)
+    drawSunlightFloorBeam(cam, 1.4f, 12.6f, 5.2f, 0.1f, top + 0.017f, bShiftX * 0.7f, bShiftY * 0.75f, intensity = 0.12f)
+    drawSunlightFloorBeam(cam, 16.8f, 12.4f, 4.8f, 0.1f, top + 0.017f, bShiftX * 0.7f, bShiftY * 0.8f, intensity = 0.12f)
 
     // Subtle zone focus highlight glow when selected from HUD
     if (selectedZone != OfficeZone.SEMUA) {
@@ -592,10 +592,12 @@ fun DrawScope.drawFloor1(
         }
     }
 
-    // 3. Back Perimeter Curtain Glass Walls (always behind interiors in default view)
+    // 3. Back Perimeter Anodized Curtain Glass Walls (rich blue-grey tint & chunky aluminum mullions!)
     if (!viewingFromBack) {
-        drawCurtainGlassWallX(cam, 0f, bw, 0f, top, h)
-        drawCurtainGlassWallY(cam, 0f, bd, 0f, top, h)
+        drawArchitecturalCurtainWallX(cam, 0f, bw, 0f, top, h)
+        drawArchitecturalCurtainWallY(cam, 0f, bd, 0f, top, h)
+        // Far-right exterior dark charcoal architectural cladding wing matching reference
+        drawMetalCladdingCorner(cam, bw - 0.16f, 0f, top, 0.22f, 2.35f, h)
     }
 
     // 4. Crisp Warm-Ivory Plaster Interior Partition Walls + Bold Accent Doors (with clear doorway openings!)
@@ -638,10 +640,15 @@ fun DrawScope.drawFloor1(
             alongY = true,
         )
     }
+    // Signature far-west interior lush green courtyard alcove next to the cobalt blue door
+    drawIsoBox(cam, 0.30f, 4.68f, top + 0.01f, 1.32f, 0.92f, 0.42f, Color(0xFF475569), Color(0xFF334155), Color(0xFF1E293B))
+    drawIsoBox(cam, 0.38f, 4.76f, top + 0.41f, 1.16f, 0.76f, 0.04f, Color(0xFF3A2E24))
+    drawLushBushCluster(cam, 0.72f, 5.12f, top + 0.45f, 0.54f, timeSec + 0.4f)
+    drawLushBushCluster(cam, 1.24f, 5.14f, top + 0.45f, 0.48f, timeSec + 1.2f)
     // Acoustic vertical oak slats on West Focus wall
     drawIsoAcousticSlats(cam, 0.26f, 6.2f, top + 0.02f, 4.9f, 1.15f, isLeftWall = false, slatColor = Color(0xFF9C7552))
     drawPcWorkstation(cam, 4.95f, 7.6f, top + 0.01f, facingRight = false, screenColor = Color(0xFF38BDF8))
-    drawCeramicPlanter(cam, 5.55f, 10.65f, top + 0.01f, 0.42f, 0.95f)
+    drawTallPalmPlanter(cam, 5.55f, 10.65f, top + 0.01f, scale = 0.88f, timeSec = timeSec + 2.0f)
 
     // --- B. Server & Tech Lab ---
     drawIsoServerRack(cam, 3.85f, 0.70f, top + 0.01f, timeSec, 0)
@@ -653,40 +660,42 @@ fun DrawScope.drawFloor1(
     drawModernRestroom(cam, 6.45f, 0.35f, top + 0.01f)
 
     // --- D. Open Workspace (KERJA) ---
-    drawWallPresentationScreen(cam, 12.2f, 0.26f, top + 0.56f, 2.15f, 0.72f, timeSec)
-    drawWallPresentationScreen(cam, 15.6f, 0.26f, top + 0.56f, 2.15f, 0.72f, timeSec + 1.4f)
-    drawPinboardWall(cam, 19.2f, 0.26f, top + 0.48f, 2.4f, 0.80f)
-    // Back bench row of 4 crisp dual-monitor PC workstations
+    drawPresentationMonitor(cam, 12.2f, 0.26f, top + 0.56f, 2.15f, 0.72f, timeSec)
+    drawPresentationMonitor(cam, 15.6f, 0.26f, top + 0.56f, 2.15f, 0.72f, timeSec + 1.4f)
+    drawBlueprintBoard(cam, 19.2f, 0.26f, top + 0.48f, 2.4f, 0.80f, isLeftWall = true)
+    // Back bench row of 4 crisp dual-monitor PC workstations with ergonomic swivel chairs
     for (i in 0..3) {
         drawPcWorkstation(cam, 10.4f + i * 2.8f, 1.25f, top + 0.01f, facingRight = false, screenColor = Color(0xFF38BDF8))
     }
     // Lower collaborative island bench
     for (i in 0..3) {
-        drawPcWorkstation(cam, 10.4f + i * 2.8f, 3.55f, top + 0.01f, facingRight = false, deskColor = Color(0xFFF3F4F6), screenColor = Color(0xFF60A5FA))
+        drawPcWorkstation(cam, 10.4f + i * 2.8f, 3.55f, top + 0.01f, facingRight = false, deskColor = Color(0xFFF5F4F0), screenColor = Color(0xFF60A5FA))
     }
-    drawCeramicPlanter(cam, 22.85f, 1.2f, top + 0.01f, 0.46f, 1.12f)
+    drawTallPalmPlanter(cam, 22.85f, 1.25f, top + 0.01f, scale = 1.05f, timeSec = timeSec)
 
-    // --- E. Signature Central Vertical-Slat Walnut Planter Box (leaves clean walkway north/south!) ---
-    drawCentralWalnutPlanterHub(cam, 6.2f, 6.30f, top + 0.01f, 5.0f, 3.05f, timeSec)
+    // --- E. Signature Central L-Shaped Vertical-Slat Walnut Planter & Built-in Bench Hub! ---
+    drawSignatureWalnutPlanterHub(cam, 6.2f, 6.30f, top + 0.01f, 5.0f, 3.05f, timeSec)
 
-    // --- F. Central Library Wall Shelves & Collaborative Table ---
-    drawIsoBookshelf(cam, 11.45f, 6.1f, top + 0.01f, 2.55f, height = 1.22f, isAlongX = true)
-    drawWhiteConferenceTable(cam, 12.1f, 10.3f, top + 0.01f, 2.6f, 0.92f, chairsPerSide = 2)
+    // --- F. Central Library Chrome/White Open Shelving Rack & Collaborative Table ---
+    drawChromeLibraryRack(cam, 11.45f, 6.10f, top + 0.01f, 2.60f, isAlongX = true)
+    drawDetailedConferenceTable(cam, 12.1f, 10.3f, top + 0.01f, 2.6f, 0.92f, chairsPerSide = 2)
 
     // --- G. Command & Meeting Room ---
-    drawPinboardWall(cam, 16.5f, 5.92f, top + 0.48f, 3.2f, 0.78f)
-    drawWallPresentationScreen(cam, 20.6f, 5.92f, top + 0.50f, 2.0f, 0.74f, timeSec + 0.6f)
-    drawWhiteConferenceTable(cam, 19.0f, 8.8f, top + 0.01f, 4.6f, 1.55f, chairsPerSide = 3)
-    drawCeramicPlanter(cam, 15.2f, 6.6f, top + 0.01f, 0.48f, 1.15f)
+    drawBlueprintBoard(cam, 16.5f, 5.92f, top + 0.48f, 3.2f, 0.78f, isLeftWall = true)
+    drawPresentationMonitor(cam, 20.6f, 5.92f, top + 0.50f, 2.0f, 0.74f, timeSec + 0.6f)
+    drawDetailedConferenceTable(cam, 19.0f, 8.8f, top + 0.01f, 4.6f, 1.55f, chairsPerSide = 3)
+    drawTallPalmPlanter(cam, 15.2f, 6.6f, top + 0.01f, scale = 1.12f, timeSec = timeSec + 0.7f)
     drawCeramicPlanter(cam, 22.8f, 6.6f, top + 0.01f, 0.44f, 1.02f)
 
-    // --- H. Lobby & Lounge Resepsionis ---
+    // --- H. Lobby & Executive Media Lounge ---
     drawIsoAreaRug(cam, 16.8f, 13.0f, top + 0.012f, 4.2f, 3.6f, Color(0xFFDCD8CE), Color(0xFFB8B2A6))
     drawIsoSofa(cam, 17.0f, 14.5f, top + 0.01f, 2.05f, 0.80f, Color(0xFF3F4650), backSide = "NORTH")
     drawIsoBox(cam, 17.35f, 15.65f, top + 0.01f, 1.35f, 0.72f, 0.28f, Color(0xFFF3EFE8), Color(0xFFE0DACF), Color(0xFFCFC8BC), Color(0x200F172A))
     drawLobbyTvConsole(cam, 21.45f, 13.8f, top + 0.01f)
-    drawCeramicPlanter(cam, 16.45f, 12.65f, top + 0.01f, 0.46f, 1.10f)
+    drawTallPalmPlanter(cam, 16.45f, 12.65f, top + 0.01f, scale = 1.08f, timeSec = timeSec + 1.4f)
     drawCeramicPlanter(cam, 22.75f, 17.25f, top + 0.01f, 0.46f, 1.06f)
+    // Far-right vertical crimson red architectural accent door matching reference!
+    drawIsoBox(cam, 23.62f, 14.9f, top, 0.14f, 0.92f, h * 0.88f, Color(0xFFDC2626), Color(0xFFC82820), Color(0xFF991B1B), Color(0x300F172A))
 
     // --- I. Ruangan Kopi + Espresso Bar + Menu Board + Live Animated Barista! (KAFE) ---
     drawCoffeeShopInterior(cam, top + 0.01f, timeSec)
@@ -732,13 +741,17 @@ fun DrawScope.drawFloor1(
     // Overhead sleek billiard pendant light bar (subtle floating accent line)
     drawBilliardLampBar(cam, OfficeFloorPlan.BILLIARD_CENTER_X, OfficeFloorPlan.BILLIARD_CENTER_Y, top + 1.48f)
 
-    // 7. Front Perimeter Curtain Glass Walls (subtle tinted glass framing the cutaway!)
+    // 7. Front Perimeter Curtain Glass Walls + Stepped White Pillar Window Gallery (reference hero!)
     if (viewingFromBack) {
-        drawCurtainGlassWallX(cam, 0f, bw, 0f, top, h)
-        drawCurtainGlassWallY(cam, 0f, bd, 0f, top, h)
+        drawArchitecturalCurtainWallX(cam, 0f, bw, 0f, top, h)
+        drawArchitecturalCurtainWallY(cam, 0f, bd, 0f, top, h)
     } else {
-        drawCurtainGlassWallX(cam, 0f, bw, bd, top, h * 0.88f, isFront = true)
-        drawCurtainGlassWallY(cam, 0f, bd, bw, top, h * 0.88f, isFront = true)
+        // Front-left signature white stucco wall with 7 vertical glass bays behind the 5-bush slate planter!
+        drawArchitecturalCurtainWallX(cam, 0f, 1.4f, bd, top, h * 0.86f, isFront = true)
+        drawWhitePillarWindowFacadeX(cam, 1.4f, 13.4f, bd - 0.12f, top, h * 0.86f, bayCount = 7)
+        // Front-right glass curtain wall with warm oak base skirting strip matching reference!
+        drawArchitecturalCurtainWallX(cam, 13.4f, bw, bd, top, h * 0.88f, isFront = true, oakBaseTrim = true)
+        drawArchitecturalCurtainWallY(cam, 0f, bd, bw, top, h * 0.88f, isFront = true, oakBaseTrim = true)
     }
 
     // Rain shimmer on front glass sill during storm/rain
@@ -918,21 +931,33 @@ private fun DrawScope.drawIvoryWallX(
         strokeColor = Color(0x1C0F172A),
     )
     if (hasGlassStrip && (x1 - x0) > 2.4f) {
-        val wx = x0 + 0.8f
-        val ww = (x1 - x0) - 1.6f
-        val p0 = cam.project(wx, y + t + 0.01f, z + 0.42f)
-        val p1 = cam.project(wx + ww, y + t + 0.01f, z + 0.42f)
-        val p2 = cam.project(wx + ww, y + t + 0.01f, z + h - 0.26f)
-        val p3 = cam.project(wx, y + t + 0.01f, z + h - 0.26f)
-        val gBase = (if (cam.isNight) Color(0xFF38BDF8) else Color(0xFFBBD0E0)).copy(alpha = 0.44f * cam.alpha)
-        val gHi = Color.White.copy(alpha = (if (cam.isNight) 0.16f else 0.48f) * cam.alpha)
+        val wx = x0 + 0.7f
+        val ww = (x1 - x0) - 1.4f
+        val p0 = cam.project(wx, y + t + 0.01f, z + 0.36f)
+        val p1 = cam.project(wx + ww, y + t + 0.01f, z + 0.36f)
+        val p2 = cam.project(wx + ww, y + t + 0.01f, z + h - 0.22f)
+        val p3 = cam.project(wx, y + t + 0.01f, z + h - 0.22f)
+        val gBase = (if (cam.isNight) Color(0xFF38BDF8) else Color(0xFFBBD0E0)).copy(alpha = 0.46f * cam.alpha)
+        val gHi = Color.White.copy(alpha = (if (cam.isNight) 0.16f else 0.52f) * cam.alpha)
+        val frameCol = Color(0xFFCBD5E1).copy(alpha = 0.90f * cam.alpha)
         drawIsoQuad(
             p0, p1, p2, p3,
             fill = gBase,
-            stroke = Color(0xFF94A3B8).copy(alpha = 0.7f * cam.alpha),
-            strokeWidth = 1.1f,
+            stroke = frameCol,
+            strokeWidth = 1.4f,
             brush = Brush.linearGradient(colors = listOf(gBase, gHi, gBase), start = p0, end = p2),
         )
+        // White architectural glass muntin bars dividing the window cleanly
+        val mullions = (ww / 1.3f).toInt().coerceIn(1, 5)
+        for (mi in 1..mullions) {
+            val mx = wx + mi * (ww / (mullions + 1))
+            drawLine(frameCol, cam.project(mx, y + t + 0.015f, z + 0.36f), cam.project(mx, y + t + 0.015f, z + h - 0.22f), strokeWidth = 1.25f)
+        }
+        drawLine(frameCol, cam.project(wx, y + t + 0.015f, z + h * 0.56f), cam.project(wx + ww, y + t + 0.015f, z + h * 0.56f), strokeWidth = 1.1f)
+        // Sleek small black wall-mounted architectural spotlights above window header
+        val spotCol = Color(0xFF1F2937).applyMood(cam)
+        drawIsoBox(cam, wx + ww * 0.28f, y + t * 0.35f, z + h, 0.22f, 0.18f, 0.12f, spotCol, spotCol, spotCol, useGradient = false)
+        drawIsoBox(cam, wx + ww * 0.72f, y + t * 0.35f, z + h, 0.22f, 0.18f, 0.12f, spotCol, spotCol, spotCol, useGradient = false)
     }
 }
 
@@ -1389,8 +1414,17 @@ private fun DrawScope.drawLobbyTvConsole(
     y: Float,
     z: Float,
 ) {
-    drawIsoBox(cam, x, y, z, 0.56f, 1.85f, 0.38f, Color(0xFFF8FAFC), Color(0xFFE2E8F0), Color(0xFFCBD5E1), Color(0x200F172A))
-    drawIsoBox(cam, x + 0.18f, y + 0.22f, z + 0.40f, 0.10f, 1.40f, 0.72f, Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF0F172A))
+    drawCastWallShadow(cam, x, y, z + 0.005f, 0.56f, 1.85f, 0.38f, strength = 0.16f)
+    // Modern matte white TV media console with dark recessed cabinet seams
+    drawIsoBox(cam, x, y, z, 0.58f, 1.88f, 0.38f, Color(0xFFFAF8F4), Color(0xFFE7E5E0), Color(0xFFD1D5DB), Color(0x280F172A))
+    drawLine(Color(0xFF94A3B8).copy(alpha = 0.55f * cam.alpha), cam.project(x + 0.59f, y + 0.62f, z + 0.04f), cam.project(x + 0.59f, y + 0.62f, z + 0.34f), 0.9f)
+    drawLine(Color(0xFF94A3B8).copy(alpha = 0.55f * cam.alpha), cam.project(x + 0.59f, y + 1.24f, z + 0.04f), cam.project(x + 0.59f, y + 1.24f, z + 0.34f), 0.9f)
+    // Tiny white ceramic vase & dark soundbar
+    drawIsoBox(cam, x + 0.16f, y + 0.08f, z + 0.38f, 0.16f, 0.16f, 0.22f, Color(0xFFF3F4F6), Color(0xFFE2E8F0), Color(0xFFCBD5E1))
+    drawIsoBox(cam, x + 0.24f, y + 0.42f, z + 0.38f, 0.14f, 1.00f, 0.06f, Color(0xFF1F2937), Color(0xFF0F172A), Color(0xFF111827))
+    // Sleek dark flat-screen TV monitor with glossy reflection
+    drawIsoBox(cam, x + 0.16f, y + 0.24f, z + 0.45f, 0.09f, 1.38f, 0.72f, Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF0F172A), Color(0xFF334155))
+    drawLine(Color.White.copy(alpha = 0.18f * cam.alpha), cam.project(x + 0.15f, y + 0.36f, z + 1.08f), cam.project(x + 0.15f, y + 0.88f, z + 0.56f), strokeWidth = 1.6f)
 }
 
 private fun DrawScope.drawModernRestroom(
@@ -1439,15 +1473,13 @@ private fun DrawScope.drawPcWorkstation(
     if (facingRight) {
         drawIsoBox(cam, x + 0.10f, y + 0.32f, z + 0.41f, 0.05f, 0.34f, 0.28f, Color(0xFF0F172A), Color(0xFF1E293B), screenColor)
         drawIsoBox(cam, x + 0.10f, y + 0.72f, z + 0.41f, 0.05f, 0.34f, 0.28f, Color(0xFF0F172A), Color(0xFF1E293B), screenColor.mixWith(Color(0xFF818CF8), 0.35f))
-        drawIsoBox(cam, x + w + 0.10f, y + d * 0.32f, z + 0.16f, 0.30f, 0.34f, 0.06f, Color(0xFF1F2937))
-        drawIsoBox(cam, x + w + 0.32f, y + d * 0.32f, z + 0.22f, 0.07f, 0.32f, 0.30f, Color(0xFF334155))
+        drawErgonomicOfficeChair(cam, x + w + 0.26f, y + d * 0.5f, z, facingY = -1f)
     } else {
         drawIsoBox(cam, x + 0.26f, y + 0.09f, z + 0.41f, 0.34f, 0.05f, 0.28f, Color(0xFF0F172A), screenColor, Color(0xFF1E293B))
         drawIsoBox(cam, x + 0.66f, y + 0.09f, z + 0.41f, 0.34f, 0.05f, 0.28f, Color(0xFF0F172A), screenColor.mixWith(Color(0xFF818CF8), 0.35f), Color(0xFF1E293B))
         drawIsoBox(cam, x + 0.10f, y + 0.12f, z + 0.41f, 0.12f, 0.28f, 0.28f, Color(0xFF1E293B))
         drawIsoBox(cam, x + 0.10f, y + 0.40f, z + 0.43f, 0.04f, 0.025f, 0.20f, accentRgb)
-        drawIsoBox(cam, x + w * 0.34f, y + d + 0.10f, z + 0.16f, 0.34f, 0.30f, 0.06f, Color(0xFF1F2937))
-        drawIsoBox(cam, x + w * 0.34f, y + d + 0.32f, z + 0.22f, 0.32f, 0.07f, 0.30f, Color(0xFF334155))
+        drawErgonomicOfficeChair(cam, x + w * 0.5f, y + d + 0.28f, z, facingY = -1f)
     }
 }
 
