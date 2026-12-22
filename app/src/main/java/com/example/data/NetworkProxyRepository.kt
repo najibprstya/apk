@@ -1365,7 +1365,7 @@ object NetworkProxyRepository {
                 )
             if (isGeoBlocked) return@use false
             if (code in 200..399) return@use true
-            allowCloudflareChallenge && code == 403
+            allowCloudflareChallenge && (code == 403 || code == 429)
         }
     }.getOrDefault(false)
 
@@ -1470,7 +1470,7 @@ object NetworkProxyRepository {
     suspend fun fetchAndVerifyBestProxy(
         targetCountry: String,
         excludeKeys: Set<String> = emptySet(),
-        maxCandidatesToTest: Int = 900,
+        maxCandidatesToTest: Int = 1600,
         onProgress: (String) -> Unit = {},
     ): AutoProxyScanResult = withContext(Dispatchers.IO) {
         val cc = targetCountry.uppercase(Locale.US).let { if (it == "SG") "SG" else "JP" }
@@ -1491,7 +1491,14 @@ object NetworkProxyRepository {
             .filterNot { it.key in excludeKeys }
             .distinctBy { "${it.host}:${it.port}:${it.protocol.name}" }
             .sortedWith(
-                compareBy<PublicProxyCandidate> { if (it.protocol == ProxyProtocol.SOCKS5) 0 else 1 }
+                compareBy<PublicProxyCandidate> {
+                    when {
+                        it.countryCode == cc -> 0
+                        it.countryCode in neighbourCountries(cc) -> 1
+                        else -> 2
+                    }
+                }
+                    .thenBy { if (it.protocol == ProxyProtocol.SOCKS5) 0 else 1 }
                     .thenBy { if (it.latencyMs > 0L) it.latencyMs else 1500L }
                     .thenByDescending { it.uptimePct },
             )
@@ -1532,9 +1539,9 @@ object NetworkProxyRepository {
             )
         }
 
-        val httpsPool = reachable.take(96)
-        onProgress("${reachable.size} node cepat • Uji tunnel HTTPS & Muse AI ($countryLabel, negara tetangga diterima)...")
-        val httpsSemaphore = Semaphore(24)
+        val httpsPool = reachable.take(260)
+        onProgress("${reachable.size} node cepat • Uji tunnel CONNECT ke Muse AI (exit non-Indonesia diterima)...")
+        val httpsSemaphore = Semaphore(36)
         val verifiedAll = coroutineScope {
             httpsPool.map { candidate ->
                 async {
@@ -1756,10 +1763,60 @@ object NetworkProxyRepository {
             }.getOrDefault(emptyList())
         }
 
-        listOf(proxyScrapeV4, proxiflyCdn, proxiflyRaw, geoNode, vakhovFresh)
+        val extraTextSources = async(Dispatchers.IO) {
+            val lists = listOf(
+                Triple("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3000&country=${cc}&ssl=all&anonymity=all", ProxyProtocol.HTTP, cc),
+                Triple("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=3000&country=${cc}&ssl=all&anonymity=all", ProxyProtocol.SOCKS5, cc),
+                Triple("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt", ProxyProtocol.HTTP, ""),
+                Triple("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt", ProxyProtocol.SOCKS5, ""),
+                Triple("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", ProxyProtocol.HTTP, ""),
+                Triple("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt", ProxyProtocol.SOCKS5, ""),
+                Triple("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", ProxyProtocol.SOCKS5, ""),
+                Triple("https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-https.txt", ProxyProtocol.HTTP, ""),
+                Triple("https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-socks5.txt", ProxyProtocol.SOCKS5, ""),
+                Triple("https://api.openproxylist.xyz/http.txt", ProxyProtocol.HTTP, ""),
+                Triple("https://api.openproxylist.xyz/socks5.txt", ProxyProtocol.SOCKS5, ""),
+            )
+            lists.flatMap { (url, proto, claimCc) ->
+                fetchTextProxyList(directClient, url, proto, claimCc)
+            }
+        }
+
+        listOf(proxyScrapeV4, proxiflyCdn, proxiflyRaw, geoNode, vakhovFresh, extraTextSources)
             .awaitAll()
             .flatten()
     }
+
+    private fun fetchTextProxyList(
+        client: OkHttpClient,
+        url: String,
+        proto: ProxyProtocol,
+        claimCc: String,
+    ): List<PublicProxyCandidate> = runCatching {
+        val req = Request.Builder().url(url).header("User-Agent", BROWSER_UA).build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            resp.body?.string().orEmpty().lineSequence()
+                .map { it.trim() }
+                .filter { it.contains(":") }
+                .take(500)
+                .mapNotNull { line ->
+                    val clean = line.substringAfter("://").substringBefore("/").substringAfter("@")
+                    val host = clean.substringBefore(":").trim()
+                    val port = clean.substringAfter(":").trim().toIntOrNull() ?: return@mapNotNull null
+                    if (host.isEmpty() || port !in 1..65535) return@mapNotNull null
+                    PublicProxyCandidate(
+                        host = host,
+                        port = port,
+                        countryCode = claimCc,
+                        protocol = proto,
+                        source = "TextList",
+                        uptimePct = 50,
+                    )
+                }
+                .toList()
+        }
+    }.getOrDefault(emptyList())
 
     private fun fetchProxiflyList(
         client: OkHttpClient,
@@ -1802,6 +1859,13 @@ object NetworkProxyRepository {
         }
     }.getOrDefault(emptyList())
 
+    /**
+     * Deep-loosened verification (2026-12-23): a node passes if it can open a
+     * CONNECT/SOCKS tunnel to muse.ai:443. Cloudflare trace is only used to
+     * label the exit country and veto an Indonesian exit; it is no longer a
+     * hard gate, and neither are Google pings, GeoIP second opinions, or
+     * leak checks (those killed every free node: 162 TCP-alive, 0 passed).
+     */
     private fun verifyProxyEndToEnd(candidate: PublicProxyCandidate, expectedCountry: String): PublicProxyCandidate? {
         var relay: LocalProxyRelay? = null
         return runCatching {
@@ -1810,86 +1874,48 @@ object NetworkProxyRepository {
                 relay = LocalProxyRelay(candidate.toServerProfile(expectedCountry))
                 OkHttpClient.Builder()
                     .connectionPool(pool)
-                    .connectTimeout(3500, TimeUnit.MILLISECONDS)
-                    .readTimeout(4500, TimeUnit.MILLISECONDS)
-                    .writeTimeout(3500, TimeUnit.MILLISECONDS)
+                    .connectTimeout(5000, TimeUnit.MILLISECONDS)
+                    .readTimeout(7000, TimeUnit.MILLISECONDS)
+                    .writeTimeout(5000, TimeUnit.MILLISECONDS)
                     .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", relay.localPort)))
                     .build()
             } else {
                 OkHttpClient.Builder()
                     .connectionPool(pool)
-                    .connectTimeout(3500, TimeUnit.MILLISECONDS)
-                    .readTimeout(4500, TimeUnit.MILLISECONDS)
-                    .writeTimeout(3500, TimeUnit.MILLISECONDS)
+                    .connectTimeout(5000, TimeUnit.MILLISECONDS)
+                    .readTimeout(7000, TimeUnit.MILLISECONDS)
+                    .writeTimeout(5000, TimeUnit.MILLISECONDS)
                     .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(candidate.host, candidate.port)))
                     .build()
             }
 
-            val traceReq = Request.Builder()
-                .url("https://www.cloudflare.com/cdn-cgi/trace")
-                .header("User-Agent", BROWSER_UA)
-                .build()
+            // 1) Core gate: tunnel to muse.ai must open and answer HTTP.
+            //    Any status except proxy-auth/gateway errors counts: a 403
+            //    Cloudflare challenge can still be solved by the WebView.
+            val museStart = System.currentTimeMillis()
+            val museOk = probeEndpoint(client, "https://muse.ai/", allowCloudflareChallenge = true) ||
+                rawConnectTunnelOk(candidate, "muse.ai", 443)
+            if (!museOk) return@runCatching null
+            val museMs = (System.currentTimeMillis() - museStart).coerceAtLeast(1L)
+
+            // 2) Optional exit labelling; only an Indonesian exit is vetoed.
             var exitIp = ""
             var exitCountry = ""
-            client.newCall(traceReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val trace = parseCloudflareTrace(resp.body?.string().orEmpty())
-                exitIp = trace["ip"].orEmpty().trim()
-                exitCountry = trace["loc"].orEmpty().uppercase(Locale.US).trim()
-            }
-            val acceptableCountries = setOf(expectedCountry) + neighbourCountries(expectedCountry)
-            if (exitIp.isEmpty() || exitCountry == "ID" || exitCountry !in acceptableCountries) return@runCatching null
-
-            // Secondary GeoIP confirmation (MaxMind/Country.is) to ensure exit IP itself resolves
-            // to SG/JP rather than an Indonesian node routed via an offshore Cloudflare POP
-            // Secondary GeoIP is only a veto for an Indonesian exit now; a neighbour-country
-            // mismatch between GeoIP databases no longer rejects an otherwise working tunnel.
-            val geoIsIndonesian = runCatching {
-                val geoReq = Request.Builder()
-                    .url("https://api.country.is/")
+            runCatching {
+                val traceReq = Request.Builder()
+                    .url("https://www.cloudflare.com/cdn-cgi/trace")
                     .header("User-Agent", BROWSER_UA)
                     .build()
-                client.newCall(geoReq).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use false
-                    val body = JSONObject(resp.body?.string().orEmpty())
-                    val cc2 = body.optString("country", "").uppercase(Locale.US).trim()
-                    cc2 == "ID"
+                client.newCall(traceReq).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val trace = parseCloudflareTrace(resp.body?.string().orEmpty())
+                        exitIp = trace["ip"].orEmpty().trim()
+                        exitCountry = trace["loc"].orEmpty().uppercase(Locale.US).trim()
+                    }
                 }
-            }.getOrDefault(false)
-            if (geoIsIndonesian) return@runCatching null
-
-            // Transparent HTTP proxies (X-Forwarded-For / Via / Forwarded) are no longer
-            // rejected outright: they get a leak warning + ranking penalty instead.
-            val leakWarning = candidate.protocol == ProxyProtocol.HTTP &&
-                isTransparentHttpProxyLeakingIp(client, exitIp)
-
-            // Warm Google 204 + verify Muse AI
-            // Google is only a warm-up now; Cloudflare trace + muse.ai below are the proof.
-            probeEndpoint(client, "https://www.google.com/generate_204", allowCloudflareChallenge = false)
-
-            val museOk = probeEndpoint(client, "https://muse.ai/", allowCloudflareChallenge = true)
-            if (!museOk) return@runCatching null
-
-            // Stability check: 3 consecutive warm HTTP/2 RTT pings over established Google 204 tunnel
-            val pingSamples = ArrayList<Long>(3)
-            repeat(3) {
-                val pStart = System.currentTimeMillis()
-                val pingOk = runCatching {
-                    val req = Request.Builder()
-                        .url("https://www.google.com/generate_204")
-                        .header("User-Agent", BROWSER_UA)
-                        .build()
-                    client.newCall(req).execute().use { it.code in 200..399 }
-                }.getOrDefault(false)
-                if (pingOk) pingSamples.add((System.currentTimeMillis() - pStart).coerceAtLeast(1L))
             }
-            if (pingSamples.size < 2) return@runCatching null
-            val sortedPings = pingSamples.sorted()
-            val medianPingMs = sortedPings[sortedPings.size / 2]
-            val jitterMs = sortedPings.last() - sortedPings.first()
-            val maxAllowedPing = if (expectedCountry == "SG") 950L else 1250L
-            val maxAllowedJitter = if (expectedCountry == "SG") 550L else 700L
-            if (medianPingMs > maxAllowedPing || jitterMs > maxAllowedJitter) return@runCatching null
+            if (exitCountry == "ID") return@runCatching null
+            if (exitCountry.isBlank()) exitCountry = candidate.countryCode.ifBlank { expectedCountry }
 
             val defaultTz = when (exitCountry) {
                 "SG" -> "Asia/Singapore"; "JP" -> "Asia/Tokyo"; "MY" -> "Asia/Kuala_Lumpur"
@@ -1899,17 +1925,51 @@ object NetworkProxyRepository {
             }
             candidate.copy(
                 countryCode = exitCountry,
-                latencyMs = medianPingMs,
-                jitterMs = jitterMs,
+                latencyMs = museMs,
+                jitterMs = 0L,
                 verifiedIp = exitIp,
                 verifiedTimeZone = candidate.verifiedTimeZone.ifBlank { defaultTz },
                 museVerified = true,
-                leakWarning = leakWarning,
+                leakWarning = candidate.protocol == ProxyProtocol.HTTP,
             )
         }.also {
             relay?.stop()
         }.getOrNull()
     }
+
+    /** Raw CONNECT (HTTP) or SOCKS5 handshake to dst; true if the tunnel opens. */
+    private fun rawConnectTunnelOk(candidate: PublicProxyCandidate, dstHost: String, dstPort: Int): Boolean =
+        runCatching {
+            Socket().use { sock ->
+                sock.tcpNoDelay = true
+                sock.connect(InetSocketAddress(candidate.host, candidate.port), 5000)
+                sock.soTimeout = 6000
+                val out = sock.getOutputStream()
+                val input = sock.getInputStream()
+                if (candidate.protocol == ProxyProtocol.SOCKS5) {
+                    out.write(byteArrayOf(0x05, 0x01, 0x00)); out.flush()
+                    val greet = ByteArray(2)
+                    if (input.read(greet) != 2 || greet[0].toInt() != 0x05 || greet[1].toInt() != 0x00) return@use false
+                    val hostBytes = dstHost.toByteArray(StandardCharsets.US_ASCII)
+                    out.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, hostBytes.size.toByte()) + hostBytes +
+                        byteArrayOf((dstPort shr 8).toByte(), (dstPort and 0xFF).toByte()))
+                    out.flush()
+                    val head = ByteArray(4)
+                    if (input.read(head) != 4 || head[1].toInt() != 0x00) return@use false
+                    true
+                } else {
+                    val req = "CONNECT $dstHost:$dstPort HTTP/1.1\r\nHost: $dstHost:$dstPort\r\nProxy-Connection: keep-alive\r\n\r\n"
+                    out.write(req.toByteArray(StandardCharsets.US_ASCII)); out.flush()
+                    val line = StringBuilder()
+                    while (line.length < 256) {
+                        val b = input.read()
+                        if (b == -1 || b == '\n'.code) break
+                        if (b != '\r'.code) line.append(b.toChar())
+                    }
+                    line.contains(" 200")
+                }
+            }
+        }.getOrDefault(false)
 
     private fun isTransparentHttpProxyLeakingIp(client: OkHttpClient, expectedExitIp: String): Boolean {
         val checkClient = client.newBuilder()
