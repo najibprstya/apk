@@ -1387,7 +1387,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
             val cached = withContext(Dispatchers.IO) {
                 NetworkProxyRepository.loadVerifiedNodes(this@BaseSlotActivity)
                     .firstOrNull { node ->
-                        node.countryCode.equals(cc, ignoreCase = true) && node.key !in triedNodeKeys
+                        !node.countryCode.equals("ID", ignoreCase = true) && node.key !in triedNodeKeys
                     }
             }
             val chosen: PublicProxyCandidate? = if (cached != null) {
@@ -1626,7 +1626,7 @@ abstract class BaseSlotActivity(private val slot: Int) : ComponentActivity() {
                     if (config.isAutoProxyActive && config.autoFailoverEnabled) {
                         val cc = if (config.selectedRegion == RegionProfile.SINGAPORE) "SG" else "JP"
                         NetworkProxyRepository.loadVerifiedNodes(this@BaseSlotActivity)
-                            .filter { it.countryCode.equals(cc, ignoreCase = true) }
+                            .filter { !it.countryCode.equals("ID", ignoreCase = true) }
                             .take(15)
                             .forEach { node -> add(node.toServerProfile(config.selectedRegion.key)) }
                     }
